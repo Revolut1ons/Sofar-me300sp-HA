@@ -1,0 +1,39 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect Sofar ME3000SP / ZCS Azzurro 3000SP",
+        "description": "Configure the Modbus RTU over TCP connection to the inverter (e.g. 192.168.1.219:8899).",
+        "data": {
+          "host": "Inverter / Wi-Fi stick IP address",
+          "port": "TCP Port (e.g. 8899)",
+          "slave_id": "Modbus Slave ID",
+          "scan_interval": "Polling & keep-alive interval (seconds, max 45)",
+          "message_spacing_ms": "Delay between Modbus requests (ms)",
+          "external_grid_sensor": "Optional external Grid Power sensor (for Surplus-Only charge)",
+          "external_grid_invert": "Invert external grid sensor sign (check if export is negative)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect or read Modbus registers. Verify IP, port 8899 and Slave ID.",
+      "unknown": "Unexpected error during setup."
+    },
+    "abort": {
+      "already_configured": "This inverter is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Sofar ME3000SP Options",
+        "data": {
+          "scan_interval": "Polling & keep-alive interval (seconds, max 45)",
+          "message_spacing_ms": "Delay between Modbus requests (ms)",
+          "external_grid_sensor": "Optional external Grid Power sensor (for Surplus-Only charge)",
+          "external_grid_invert": "Invert external grid sensor sign (check if export is negative)"
+        }
+      }
+    }
+  }
+}

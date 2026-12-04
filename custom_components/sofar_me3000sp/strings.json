@@ -1,0 +1,39 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connetti Sofar ME3000SP / ZCS Azzurro 3000SP",
+        "description": "Configura la connessione Modbus RTU over TCP verso l'inverter (es. 192.168.1.219:8899).",
+        "data": {
+          "host": "Indirizzo IP inverter / chiavetta",
+          "port": "Porta TCP (es. 8899)",
+          "slave_id": "Indirizzo Modbus (Slave ID)",
+          "scan_interval": "Intervallo polling e keep-alive (secondi, max 45)",
+          "message_spacing_ms": "Pausa tra richieste Modbus (ms)",
+          "external_grid_sensor": "Sensore Rete esterno opzionale (per 'Carica Solo Esubero', es. Deye/Shelly)",
+          "external_grid_invert": "Inverti segno sensore rete esterno (spunta se esportazione è negativa)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Impossibile connettersi all'inverter o leggere i registri Modbus. Verifica IP, porta 8899 e Slave ID.",
+      "unknown": "Errore imprevisto durante la configurazione."
+    },
+    "abort": {
+      "already_configured": "Questo inverter è già configurato."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opzioni Sofar ME3000SP",
+        "data": {
+          "scan_interval": "Intervallo polling e keep-alive (secondi, max 45)",
+          "message_spacing_ms": "Pausa tra richieste Modbus (ms)",
+          "external_grid_sensor": "Sensore Rete esterno opzionale (per 'Carica Solo Esubero')",
+          "external_grid_invert": "Inverti segno sensore rete esterno (spunta se esportazione è negativa)"
+        }
+      }
+    }
+  }
+}

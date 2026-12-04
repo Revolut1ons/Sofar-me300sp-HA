@@ -1,0 +1,10 @@
+{
+  "domain": "sofar_me3000sp",
+  "name": "Sofar ME3000SP / ZCS Azzurro 3000SP",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/local/sofar-me3000sp-ha",
+  "iot_class": "local_polling",
+  "requirements": [],
+  "version": "1.0.0"
+}

@@ -1,0 +1,169 @@
+# =============================================================================
+# SCHEDA COMPLETA SOFAR ME3000SP / ZCS AZZURRO 3000SP (Integrazione dedicata)
+# Copia e incolla in una nuova scheda "Manuale" della tua Plancia Home Assistant
+# =============================================================================
+type: vertical-stack
+cards:
+  # 1. CARD COMPATIBILE CON LA TUA "energy-overview-card" (se la usi in plancia)
+  - type: custom:energy-overview-card
+    entities:
+      - power: sensor.sofar_me3000sp_batteria_potenza
+        voltage: sensor.sofar_me3000sp_batteria_voltaggio
+        power_factor: sensor.sofar_me3000sp_batteria_soc
+        current: sensor.sofar_me3000sp_stato_attuale
+        name: BATTERIA RETROFIT ME3000SP
+        icon_leading: mdi:battery
+
+  # 2. CONTROLLO PASSIVE MODE, STATO REALE E CONFERMA ACK
+  - type: entities
+    title: Sofar ME3000SP — Gestione & Stato Reale
+    show_header_toggle: false
+    entities:
+      - entity: sensor.sofar_me3000sp_stato_attuale
+        name: Cosa sta facendo ora
+      - entity: sensor.sofar_me3000sp_azione_attiva
+        name: Logica in esecuzione
+      - entity: sensor.sofar_me3000sp_conferma_inverter_ack
+        name: Risposta Reale Inverter (ACK)
+      - entity: sensor.sofar_me3000sp_stato_hardware_inverter
+        name: Run Mode Hardware
+      - entity: sensor.sofar_me3000sp_modalita_hardware_inverter
+        name: Modalità Hardware (0x1200)
+      - type: divider
+      - entity: select.sofar_me3000sp_modalita_operativa
+        name: Modalità Operativa
+      - entity: number.sofar_me3000sp_potenza_target_carica_scarica
+        name: Potenza Target (W)
+      - entity: number.sofar_me3000sp_limite_massimo_soc_carica
+        name: Limite Max Carica (%)
+      - entity: number.sofar_me3000sp_limite_minimo_soc_scarica
+        name: Limite Min Scarica (%)
+      - entity: time.sofar_me3000sp_tou_inizio_carica
+        name: Time of Use — Inizio Carica
+      - entity: time.sofar_me3000sp_tou_fine_carica
+        name: Time of Use — Fine Carica
+      - entity: button.sofar_me3000sp_invia_comando_ora
+        name: Forza Invio Comando Ora
+
+  # 3. PULSANTI RAPIDI MODALITÀ
+  - type: horizontal-stack
+    cards:
+      - type: button
+        name: Auto
+        icon: mdi:autorenew
+        tap_action:
+          action: perform-action
+          perform_action: select.select_option
+          target:
+            entity_id: select.sofar_me3000sp_modalita_operativa
+          data:
+            option: Auto
+      - type: button
+        name: Standby
+        icon: mdi:pause-circle-outline
+        tap_action:
+          action: perform-action
+          perform_action: select.select_option
+          target:
+            entity_id: select.sofar_me3000sp_modalita_operativa
+          data:
+            option: Standby
+      - type: button
+        name: Solo Esubero
+        icon: mdi:solar-power
+        tap_action:
+          action: perform-action
+          perform_action: select.select_option
+          target:
+            entity_id: select.sofar_me3000sp_modalita_operativa
+          data:
+            option: Carica Solo Esubero
+  - type: horizontal-stack
+    cards:
+      - type: button
+        name: Carica
+        icon: mdi:battery-charging
+        tap_action:
+          action: perform-action
+          perform_action: select.select_option
+          target:
+            entity_id: select.sofar_me3000sp_modalita_operativa
+          data:
+            option: Carica Forzata
+      - type: button
+        name: Scarica
+        icon: mdi:battery-arrow-down
+        tap_action:
+          action: perform-action
+          perform_action: select.select_option
+          target:
+            entity_id: select.sofar_me3000sp_modalita_operativa
+          data:
+            option: Scarica Forzata
+      - type: button
+        name: Time of Use
+        icon: mdi:clock-outline
+        tap_action:
+          action: perform-action
+          perform_action: select.select_option
+          target:
+            entity_id: select.sofar_me3000sp_modalita_operativa
+          data:
+            option: Time of Use
+
+  # 4. LETTURE CT (PINZE AMPEROMETRICHE) & RETE
+  - type: entities
+    title: Letture CT (Pinze) & Rete
+    show_header_toggle: false
+    entities:
+      - entity: sensor.sofar_me3000sp_ct1_rete_potenza_netta
+        name: CT1 Rete Netto (+ Export / - Import)
+      - entity: sensor.sofar_me3000sp_ct1_prelievo_da_rete
+        name: Prelievo da Rete
+      - entity: sensor.sofar_me3000sp_ct1_esportazione_in_rete
+        name: Esportazione in Rete
+      - entity: sensor.sofar_me3000sp_ct2_fotovoltaico_potenza
+        name: CT2 Fotovoltaico Esterno
+      - entity: sensor.sofar_me3000sp_carichi_casa_potenza
+        name: Carichi Casa
+      - type: divider
+      - entity: sensor.sofar_me3000sp_tensione_rete
+        name: Tensione Rete
+      - entity: sensor.sofar_me3000sp_frequenza_rete
+        name: Frequenza Rete
+
+  # 5. BATTERIA CONNESSA & ENERGIE OGGI
+  - type: entities
+    title: Batteria Connessa & Diagnostica
+    show_header_toggle: false
+    entities:
+      - entity: sensor.sofar_me3000sp_batteria_soc
+        name: Carica (SOC)
+      - entity: sensor.sofar_me3000sp_batteria_potenza
+        name: Potenza Batteria
+      - entity: sensor.sofar_me3000sp_batteria_voltaggio
+        name: Voltaggio
+      - entity: sensor.sofar_me3000sp_batteria_corrente
+        name: Corrente
+      - entity: sensor.sofar_me3000sp_batteria_temperatura
+        name: Temperatura Batteria
+      - entity: sensor.sofar_me3000sp_batteria_cicli
+        name: Cicli Batteria
+      - type: divider
+      - entity: sensor.sofar_me3000sp_inverter_temperatura_interna
+        name: Temperatura Interna Inverter
+      - entity: sensor.sofar_me3000sp_inverter_temperatura_dissipatore
+        name: Temperatura Dissipatore
+      - entity: sensor.sofar_me3000sp_stato_allarmi
+        name: Allarmi
+      - type: divider
+      - entity: sensor.sofar_me3000sp_energia_prelevata_oggi
+        name: Energia Prelevata Oggi
+      - entity: sensor.sofar_me3000sp_energia_immessa_oggi
+        name: Energia Immessa Oggi
+      - entity: sensor.sofar_me3000sp_energia_carichi_oggi
+        name: Energia Carichi Oggi
+      - entity: sensor.sofar_me3000sp_energia_carica_batteria_oggi
+        name: Energia Caricata in Batteria Oggi
+      - entity: sensor.sofar_me3000sp_energia_scarica_batteria_oggi
+        name: Energia Scaricata da Batteria Oggi
