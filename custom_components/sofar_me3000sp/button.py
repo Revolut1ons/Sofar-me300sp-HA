@@ -36,4 +36,4 @@ class SofarSendNowButton(CoordinatorEntity[SofarME3000SPCoordinator], ButtonEnti
 
     async def async_press(self) -> None:
         """Immediately apply control and refresh telemetry."""
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_apply_control_now()

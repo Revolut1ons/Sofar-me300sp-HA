@@ -63,6 +63,24 @@ SENSORS: tuple[SofarSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     SofarSensorDescription(
+        key="hw_timing_charge_window",
+        name="Fascia Timing Carica Hardware",
+        icon="mdi:calendar-clock",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    SofarSensorDescription(
+        key="hw_timing_discharge_window",
+        name="Fascia Timing Scarica Hardware",
+        icon="mdi:calendar-clock-outline",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    SofarSensorDescription(
+        key="hw_tou_charge_window",
+        name="Fascia Time of Use Hardware",
+        icon="mdi:clock-check-outline",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    SofarSensorDescription(
         key="fault_status",
         name="Stato Allarmi",
         icon="mdi:alert-circle-outline",

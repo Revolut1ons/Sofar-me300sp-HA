@@ -1,4 +1,4 @@
-"""DataUpdateCoordinator and Passive Mode controller for Sofar ME3000SP."""
+"""DataUpdateCoordinator and Modbus 0x10 controller for Sofar ME3000SP / ZCS 3000SP."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_EXTERNAL_GRID_INVERT,
@@ -39,7 +38,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class SofarME3000SPCoordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Coordinator managing polling and Passive Mode control for Sofar ME3000SP."""
+    """Coordinator managing polling and Modbus 0x10 control for Sofar ME3000SP."""
 
     def __init__(
         self,
@@ -67,7 +66,7 @@ class SofarME3000SPCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.static_info = device_static_info
 
         # Control state (restored by select/number/time entities on startup)
-        self.mode: str = MODE_AUTO
+        self.mode: str = MODE_READ_ONLY
         self.target_power_w: int = 1000
         self.max_charge_soc: int = 100
         self.min_discharge_soc: int = 20
@@ -76,6 +75,7 @@ class SofarME3000SPCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self.last_command_ack: str = "In attesa del primo comando..."
         self.effective_action: str = "Inizializzazione"
+        self._last_written_sig: tuple[Any, ...] | None = None
 
         super().__init__(
             hass,
@@ -127,91 +127,191 @@ class SofarME3000SPCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self.external_grid_sensor,
                         state.state,
                     )
-        # Fallback to inverter's own CT1 (already in W, + export / - import)
         return float(live_data.get("ct1_grid_power_w", 0))
 
-    def _is_in_tou_window(self) -> bool:
-        """Check if current local time is within the TOU charge window."""
-        now_t = dt_util.now().time().replace(second=0, microsecond=0)
-        start = self.tou_start.replace(second=0, microsecond=0)
-        end = self.tou_end.replace(second=0, microsecond=0)
-        if start <= end:
-            return start <= now_t < end
-        return now_t >= start or now_t < end
-
-    def compute_passive_action(self, live_data: dict[str, Any]) -> tuple[str, int] | None:
-        """Determine the Passive Mode command (action_type, watts) to send."""
+    async def _reconcile_control(
+        self, live_data: dict[str, Any], force_write: bool = False
+    ) -> None:
+        """Write to inverter 0x1200..0x120F ONLY when state differs (protects EEPROM)."""
         soc = int(live_data.get("battery_soc_pct", 50))
         batt_w = float(live_data.get("battery_power_w", 0))
+        hw_mode = live_data.get("hw_work_mode_code")
         max_w = int(self.target_power_w)
 
         if self.mode == MODE_READ_ONLY:
             self.effective_action = "Solo Lettura (nessun comando inviato)"
-            return None
+            return
 
         if self.mode == MODE_AUTO:
-            self.effective_action = "Auto (Autoconsumo CT)"
-            return ("auto", 0)
+            self.effective_action = "Auto (Autoconsumo CT nativo)"
+            sig = ("mode", 0)
+            if force_write or hw_mode != 0 or self._last_written_sig != sig:
+                ok, ack = await self.client.write_work_mode(0, "Auto (0x1200=0)")
+                self.last_command_ack = ack
+                if ok:
+                    self._last_written_sig = sig
+            return
 
         if self.mode == MODE_STANDBY:
             self.effective_action = "Standby (Bloccato)"
-            return ("standby", 0)
+            sig = ("mode", 3)
+            if force_write or hw_mode != 3 or self._last_written_sig != sig:
+                ok, ack = await self.client.write_work_mode(3, "Standby (0x1200=3)")
+                self.last_command_ack = ack
+                if ok:
+                    self._last_written_sig = sig
+            return
+
+        if self.mode == MODE_TIME_OF_USE:
+            self.effective_action = (
+                f"Time of Use ({self.tou_start.strftime('%H:%M')}-"
+                f"{self.tou_end.strftime('%H:%M')} @ {max_w}W, max {self.max_charge_soc}%)"
+            )
+            sig = ("tou", self.tou_start, self.tou_end, self.max_charge_soc, max_w)
+            if force_write or hw_mode != 1 or self._last_written_sig != sig:
+                ok, ack = await self.client.write_tou_and_activate(
+                    tou_start=self.tou_start,
+                    tou_end=self.tou_end,
+                    target_soc=self.max_charge_soc,
+                    charge_w=max_w,
+                    label=f"Time of Use {self.tou_start.strftime('%H:%M')}-{self.tou_end.strftime('%H:%M')} {max_w}W",
+                )
+                self.last_command_ack = ack
+                if ok:
+                    self._last_written_sig = sig
+            return
 
         if self.mode == MODE_FORCE_CHARGE:
             if soc >= self.max_charge_soc:
                 self.effective_action = f"Standby (SOC {soc}% >= limite {self.max_charge_soc}%)"
-                return ("standby", 0)
-            self.effective_action = f"Carica Forzata ({max_w} W)"
-            return ("charge", max_w)
+                sig = ("mode", 3)
+                if force_write or hw_mode != 3 or self._last_written_sig != sig:
+                    ok, ack = await self.client.write_work_mode(3, f"Standby (SOC {soc}%)")
+                    self.last_command_ack = ack
+                    if ok:
+                        self._last_written_sig = sig
+                return
+
+            self.effective_action = f"Carica Forzata ({max_w} W, limite {self.max_charge_soc}%)"
+            sig = ("timing_charge", max_w)
+            if force_write or hw_mode != 2 or self._last_written_sig != sig:
+                ok, ack = await self.client.write_timing_and_activate(
+                    charge_start=time(0, 0),
+                    charge_end=time(23, 59),
+                    discharge_start=time(0, 0),
+                    discharge_end=time(0, 0),
+                    charge_w=max_w,
+                    discharge_w=0,
+                    label=f"Carica Forzata {max_w}W",
+                )
+                self.last_command_ack = ack
+                if ok:
+                    self._last_written_sig = sig
+            return
 
         if self.mode == MODE_FORCE_DISCHARGE:
             if soc <= self.min_discharge_soc:
                 self.effective_action = f"Standby (SOC {soc}% <= limite {self.min_discharge_soc}%)"
-                return ("standby", 0)
-            self.effective_action = f"Scarica Forzata ({max_w} W)"
-            return ("discharge", max_w)
+                sig = ("mode", 3)
+                if force_write or hw_mode != 3 or self._last_written_sig != sig:
+                    ok, ack = await self.client.write_work_mode(3, f"Standby (SOC {soc}%)")
+                    self.last_command_ack = ack
+                    if ok:
+                        self._last_written_sig = sig
+                return
+
+            self.effective_action = f"Scarica Forzata ({max_w} W, min {self.min_discharge_soc}%)"
+            sig = ("timing_discharge", max_w)
+            if force_write or hw_mode != 2 or self._last_written_sig != sig:
+                ok, ack = await self.client.write_timing_and_activate(
+                    charge_start=time(0, 0),
+                    charge_end=time(0, 0),
+                    discharge_start=time(0, 0),
+                    discharge_end=time(23, 59),
+                    charge_w=0,
+                    discharge_w=max_w,
+                    label=f"Scarica Forzata {max_w}W",
+                )
+                self.last_command_ack = ack
+                if ok:
+                    self._last_written_sig = sig
+            return
 
         if self.mode == MODE_SURPLUS_ONLY:
             if soc >= self.max_charge_soc:
                 self.effective_action = f"Standby (Batteria al {soc}%)"
-                return ("standby", 0)
+                sig = ("mode", 3)
+                if force_write or hw_mode != 3 or self._last_written_sig != sig:
+                    ok, ack = await self.client.write_work_mode(3, f"Standby (SOC {soc}%)")
+                    self.last_command_ack = ack
+                    if ok:
+                        self._last_written_sig = sig
+                return
+
             grid_export_w = self._get_grid_export_watts(live_data)
-            # Closed-loop surplus: net export + current charging power - 50W safety buffer
-            available_w = grid_export_w + (batt_w if batt_w > 0 else 0.0) - 50.0
-            target_w = int(max(0, min(max_w, round(available_w / 10.0) * 10)))
-            if target_w >= 100:
-                self.effective_action = f"Carica da Esubero ({target_w} W)"
-                return ("charge", target_w)
-            self.effective_action = "Standby (Nessun esubero sufficiente)"
-            return ("standby", 0)
 
-        if self.mode == MODE_TIME_OF_USE:
-            if self._is_in_tou_window():
-                if soc >= self.max_charge_soc:
-                    self.effective_action = f"TOU Standby (SOC {soc}% >= {self.max_charge_soc}%)"
-                    return ("standby", 0)
-                self.effective_action = f"TOU Fascia Carica ({max_w} W)"
-                return ("charge", max_w)
-            self.effective_action = "TOU Fuori Fascia -> Auto"
-            return ("auto", 0)
-
-        return ("standby", 0)
+            if not self.external_grid_sensor:
+                # Uses inverter's own CT1: switch cleanly between Auto (charges surplus) and Standby (blocks discharge)
+                if hw_mode == 0:
+                    # Stay in Auto while charging or exporting; drop to Standby if battery starts discharging
+                    if batt_w < -50 or (grid_export_w < -120 and batt_w <= 20):
+                        self.effective_action = "Standby (Fine esubero — blocco scarica)"
+                        ok, ack = await self.client.write_work_mode(3, "Standby (Fine esubero)")
+                        self.last_command_ack = ack
+                        if ok:
+                            self._last_written_sig = ("mode", 3)
+                    else:
+                        self.effective_action = f"Carica da Esubero CT1 (Auto, export {int(grid_export_w)}W)"
+                else:
+                    if grid_export_w >= 150:
+                        self.effective_action = f"Carica da Esubero CT1 (export {int(grid_export_w)}W)"
+                        ok, ack = await self.client.write_work_mode(0, f"Auto Esubero ({int(grid_export_w)}W)")
+                        self.last_command_ack = ack
+                        if ok:
+                            self._last_written_sig = ("mode", 0)
+                    else:
+                        self.effective_action = f"Standby (Attesa esubero, rete {int(grid_export_w)}W)"
+                        if force_write or hw_mode != 3:
+                            ok, ack = await self.client.write_work_mode(3, "Standby (Attesa esubero)")
+                            self.last_command_ack = ack
+                            if ok:
+                                self._last_written_sig = ("mode", 3)
+            else:
+                # External grid sensor mode: step charge power in 200W increments to limit EEPROM writes
+                available_w = grid_export_w + (batt_w if batt_w > 0 else 0.0) - 80.0
+                stepped_w = int(max(0, min(max_w, (int(available_w) // 200) * 200)))
+                if stepped_w >= 200:
+                    self.effective_action = f"Carica da Esubero Esterno ({stepped_w} W)"
+                    sig = ("timing_charge", stepped_w)
+                    if force_write or hw_mode != 2 or self._last_written_sig != sig:
+                        ok, ack = await self.client.write_timing_and_activate(
+                            charge_start=time(0, 0),
+                            charge_end=time(23, 59),
+                            discharge_start=time(0, 0),
+                            discharge_end=time(0, 0),
+                            charge_w=stepped_w,
+                            discharge_w=0,
+                            label=f"Carica Esubero {stepped_w}W",
+                        )
+                        self.last_command_ack = ack
+                        if ok:
+                            self._last_written_sig = sig
+                else:
+                    self.effective_action = "Standby (Nessun esubero su sensore esterno)"
+                    sig = ("mode", 3)
+                    if force_write or hw_mode != 3 or self._last_written_sig != sig:
+                        ok, ack = await self.client.write_work_mode(3, "Standby (Nessun esubero)")
+                        self.last_command_ack = ack
+                        if ok:
+                            self._last_written_sig = sig
 
     async def _async_update_data(self) -> dict[str, Any]:
-        """Poll inverter registers and execute Passive Mode keep-alive/control."""
+        """Poll inverter registers and reconcile desired mode if needed."""
         try:
-            # Step 1: read live registers first (needed for SOC and surplus calculation)
-            live = await self.client.poll_and_control(passive_action=None)
-            # Merge static battery config info
+            live = await self.client.poll_telemetry()
             live.update(self.static_info)
 
-            # Step 2: compute and send passive control command
-            action = self.compute_passive_action(live)
-            if action is not None:
-                ack = await self.client.send_passive_command_only(action[0], action[1])
-                self.last_command_ack = ack
-            else:
-                self.last_command_ack = "Solo Lettura (comandi disabilitati)"
+            await self._reconcile_control(live, force_write=False)
 
             live["last_command_ack"] = self.last_command_ack
             live["effective_action"] = self.effective_action
@@ -223,16 +323,8 @@ class SofarME3000SPCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(f"Errore imprevisto polling Sofar ME3000SP: {err}") from err
 
     async def async_apply_control_now(self) -> None:
-        """Immediately apply the current control mode/power without waiting for next poll."""
+        """Immediately write the selected mode/parameters and refresh telemetry."""
         current_data = dict(self.data or {})
-        action = self.compute_passive_action(current_data)
-        if action is not None:
-            ack = await self.client.send_passive_command_only(action[0], action[1])
-            self.last_command_ack = ack
-        else:
-            self.last_command_ack = "Solo Lettura (comandi disabilitati)"
-
-        current_data["last_command_ack"] = self.last_command_ack
-        current_data["effective_action"] = self.effective_action
-        current_data["selected_mode"] = self.mode
-        self.async_set_updated_data(current_data)
+        self._last_written_sig = None
+        await self._reconcile_control(current_data, force_write=True)
+        await self.async_request_refresh()

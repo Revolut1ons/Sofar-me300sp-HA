@@ -1,22 +1,20 @@
-"""Pure asyncio Modbus RTU-over-TCP client for Sofar ME3000SP / ZCS Azzurro 3000SP."""
+"""Pure asyncio Modbus RTU-over-TCP client for Sofar ME3000SP / ZCS Azzurro 3000SP.
+
+Uses standard Modbus Function 0x03/0x04 for telemetry and Function 0x10
+(Write Multiple Registers) on 0x1200..0x120F for full mode/power/schedule control
+over the Wi-Fi logger stick (port 8899), where proprietary 0x42 is filtered.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import struct
-from datetime import datetime
+from datetime import datetime, time
 from typing import Any
 
 from .const import (
     BATTERY_TYPES,
-    PASSIVE_ACK_CODES,
-    PASSIVE_CMD_AUTO,
-    PASSIVE_CMD_CHARGE,
-    PASSIVE_CMD_DISCHARGE,
-    PASSIVE_CMD_STANDBY,
-    PASSIVE_PARAM_AUTO,
-    PASSIVE_PARAM_STANDBY,
     RUN_MODES,
     WORK_MODES,
 )
@@ -42,12 +40,24 @@ def to_int16(val: int) -> int:
     return val - 65536 if val >= 32768 else val
 
 
+def encode_hhmm(t: time) -> int:
+    """Encode time(H, M) into Sofar 16-bit HHMM register (high byte=H, low byte=M)."""
+    return ((t.hour & 0xFF) << 8) | (t.minute & 0xFF)
+
+
+def decode_hhmm(val: int) -> str:
+    """Decode Sofar 16-bit HHMM register to 'HH:MM'."""
+    h = (val >> 8) & 0xFF
+    m = val & 0xFF
+    return f"{h:02d}:{m:02d}"
+
+
 class SofarModbusError(Exception):
     """Error communicating with Sofar ME3000SP inverter."""
 
 
 class SofarModbusClient:
-    """Async Modbus RTU-over-TCP client for Sofar ME3000SP."""
+    """Async Modbus RTU-over-TCP client for Sofar ME3000SP / ZCS 3000SP."""
 
     def __init__(
         self,
@@ -74,14 +84,14 @@ class SofarModbusClient:
             except asyncio.TimeoutError:
                 break
 
-    async def _transact(
+    async def _transact_match(
         self,
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
         pdu: bytes,
-        expected_len: int,
-    ) -> bytes:
-        """Send one Modbus RTU frame and read the matching response."""
+        matcher,
+    ) -> bytes | None:
+        """Send one Modbus RTU frame and wait until matcher(buf) extracts a valid frame."""
         await self._drain_stale(reader)
         frame = pdu + crc16_modbus(pdu)
         writer.write(frame)
@@ -89,26 +99,20 @@ class SofarModbusClient:
 
         buf = bytearray()
         deadline = asyncio.get_running_loop().time() + self.timeout
-        while len(buf) < expected_len:
+        while True:
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
-                break
+                return None
             try:
                 chunk = await asyncio.wait_for(reader.read(256), timeout=remaining)
             except asyncio.TimeoutError:
-                break
+                return None
             if not chunk:
-                break
+                return None
             buf.extend(chunk)
-            # Only stop early on a real Modbus exception matching our slave & func
-            if (
-                len(buf) >= 5
-                and buf[0] == self.slave_id
-                and buf[1] == (pdu[1] | 0x80)
-                and crc16_modbus(bytes(buf[:3])) == bytes(buf[3:5])
-            ):
-                break
-        return bytes(buf)
+            matched = matcher(bytes(buf))
+            if matched is not None:
+                return matched
 
     async def _read_registers(
         self,
@@ -123,45 +127,97 @@ class SofarModbusClient:
         pdu = struct.pack(">BBHH", self.slave_id, func, start, count)
         expected_bytes = count * 2
         expected_len = 3 + expected_bytes + 2
+        hdr = bytes([self.slave_id, func, expected_bytes])
+        exc_hdr = bytes([self.slave_id, func | 0x80])
+
+        def matcher(data: bytes) -> bytes | None:
+            # Check valid data frame
+            pos = 0
+            while True:
+                idx = data.find(hdr, pos)
+                if idx == -1 or len(data) < idx + expected_len:
+                    break
+                cand = data[idx : idx + expected_len]
+                if crc16_modbus(cand[:-2]) == cand[-2:]:
+                    return cand
+                pos = idx + 1
+            # Check valid Modbus exception frame
+            pos = 0
+            while True:
+                idx = data.find(exc_hdr, pos)
+                if idx == -1 or len(data) < idx + 5:
+                    break
+                cand = data[idx : idx + 5]
+                if crc16_modbus(cand[:3]) == cand[3:5]:
+                    return cand
+                pos = idx + 1
+            return None
 
         for attempt in range(retries):
             if attempt > 0:
                 await asyncio.sleep(0.35)
-            resp = await self._transact(reader, writer, pdu, expected_len)
-            if len(resp) < 5:
+            frame = await self._transact_match(reader, writer, pdu, matcher)
+            if frame is None:
                 _LOGGER.debug(
-                    "Attempt %d: short response reading 0x%04X (func 0x%02X): %s",
+                    "Attempt %d: timeout/no match reading 0x%04X (func 0x%02X)",
                     attempt + 1,
                     start,
                     func,
-                    resp.hex(),
                 )
                 continue
-
-            # Check genuine Modbus exception
-            if (
-                resp[0] == self.slave_id
-                and resp[1] == (func | 0x80)
-                and crc16_modbus(resp[:3]) == resp[3:5]
-            ):
-                _LOGGER.debug("Modbus exception reading 0x%04X: code 0x%02X", start, resp[2])
+            if frame[1] == (func | 0x80):
+                _LOGGER.debug("Modbus exception reading 0x%04X: code 0x%02X", start, frame[2])
                 return None
-
-            # Search for a valid matching frame inside resp (handles stray prefix bytes)
-            header = bytes([self.slave_id, func, expected_bytes])
-            idx = resp.find(header)
-            if idx != -1 and len(resp) >= idx + expected_len:
-                candidate = resp[idx : idx + expected_len]
-                if crc16_modbus(candidate[:-2]) == candidate[-2:]:
-                    return struct.unpack(f">{count}H", candidate[3 : 3 + expected_bytes])
-
-            _LOGGER.debug(
-                "Attempt %d: frame mismatch/CRC reading 0x%04X: %s",
-                attempt + 1,
-                start,
-                resp.hex(),
-            )
+            return struct.unpack(f">{count}H", frame[3 : 3 + expected_bytes])
         return None
+
+    async def _write_multiple_registers(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        start: int,
+        values: list[int],
+        retries: int = 3,
+    ) -> tuple[bool, str]:
+        """Write one or more Holding Registers using Modbus Function 0x10."""
+        count = len(values)
+        byte_count = count * 2
+        pdu = struct.pack(f">BBHHB{count}H", self.slave_id, 0x10, start, count, byte_count, *values)
+        ok_hdr = struct.pack(">BBHH", self.slave_id, 0x10, start, count)
+        exc_hdr = bytes([self.slave_id, 0x90])
+
+        def matcher(data: bytes) -> bytes | None:
+            pos = 0
+            while True:
+                idx = data.find(ok_hdr, pos)
+                if idx == -1 or len(data) < idx + 8:
+                    break
+                cand = data[idx : idx + 8]
+                if crc16_modbus(cand[:6]) == cand[6:8]:
+                    return cand
+                pos = idx + 1
+            pos = 0
+            while True:
+                idx = data.find(exc_hdr, pos)
+                if idx == -1 or len(data) < idx + 5:
+                    break
+                cand = data[idx : idx + 5]
+                if crc16_modbus(cand[:3]) == cand[3:5]:
+                    return cand
+                pos = idx + 1
+            return None
+
+        for attempt in range(retries):
+            if attempt > 0:
+                await asyncio.sleep(0.35)
+            frame = await self._transact_match(reader, writer, pdu, matcher)
+            if frame is None:
+                continue
+            if frame[1] == 0x90:
+                return False, f"Eccezione Modbus 0x{frame[2]:02X} su 0x{start:04X}"
+            return True, "OK"
+
+        return False, f"Timeout scrittura 0x{start:04X}"
 
     async def read_device_info(self) -> dict[str, Any]:
         """Read static inverter info (0x2000) and battery configuration (0x10B0)."""
@@ -176,7 +232,6 @@ class SofarModbusClient:
 
             info: dict[str, Any] = {}
             try:
-                # 0x2000..0x200F (Func 0x04): Serial, FW Master, HW, FW Slave, FW ARM
                 regs = await self._read_registers(reader, writer, 0x04, 0x2000, 16)
                 if regs and len(regs) == 16:
                     raw = b"".join(struct.pack(">H", v) for v in regs)
@@ -189,7 +244,6 @@ class SofarModbusClient:
 
                 await asyncio.sleep(self.spacing)
 
-                # 0x10B0..0x10BA (Func 0x04): Battery settings
                 bregs = await self._read_registers(reader, writer, 0x04, 0x10B0, 11)
                 if bregs and len(bregs) >= 11:
                     info["battery_type"] = BATTERY_TYPES.get(bregs[0], f"0x{bregs[0]:04X}")
@@ -211,11 +265,8 @@ class SofarModbusClient:
                 raise SofarModbusError("Nessuna risposta valida dai registri 0x2000")
             return info
 
-    async def poll_and_control(
-        self,
-        passive_action: tuple[str, int] | None = None,
-    ) -> dict[str, Any]:
-        """Read all live telemetry and optionally send Passive Mode heartbeat + 0x42 command."""
+    async def poll_telemetry(self) -> dict[str, Any]:
+        """Read all live telemetry, CT clamps, battery data, and 0x1200..0x120F settings."""
         async with self._lock:
             try:
                 reader, writer = await asyncio.wait_for(
@@ -280,7 +331,6 @@ class SofarModbusClient:
                     }
                 )
 
-                # Derived human-readable live activity
                 if batt_power_w > 20:
                     data["live_activity"] = f"In Carica ({batt_power_w} W)"
                 elif batt_power_w < -20:
@@ -302,17 +352,14 @@ class SofarModbusClient:
 
                 await asyncio.sleep(self.spacing)
 
-                # 3) Work Mode register 0x1200 (1 reg)
-                r3 = await self._read_registers(reader, writer, 0x03, 0x1200, 1)
-                if r3:
+                # 3) Control & Schedule Block 0x1200..0x120F (16 regs)
+                r3 = await self._read_registers(reader, writer, 0x03, 0x1200, 16)
+                if r3 and len(r3) >= 16:
                     data["hw_work_mode_code"] = r3[0]
                     data["hw_work_mode"] = WORK_MODES.get(r3[0], f"Codice {r3[0]}")
-
-                # 4) Optional Passive Mode control (Heartbeat 0x49 + Command 0x42)
-                if passive_action is not None:
-                    action_type, watts = passive_action
-                    ack_text = await self._send_passive_sequence(reader, writer, action_type, watts)
-                    data["last_command_ack"] = ack_text
+                    data["hw_timing_charge_window"] = f"{decode_hhmm(r3[1])}-{decode_hhmm(r3[2])} ({r3[5]}W)"
+                    data["hw_timing_discharge_window"] = f"{decode_hhmm(r3[3])}-{decode_hhmm(r3[4])} ({r3[6]}W)"
+                    data["hw_tou_charge_window"] = f"{decode_hhmm(r3[8])}-{decode_hhmm(r3[9])} ({r3[11]}W, {r3[10]}%)"
             finally:
                 writer.close()
                 try:
@@ -322,8 +369,9 @@ class SofarModbusClient:
 
             return data
 
-    async def send_passive_command_only(self, action_type: str, watts: int = 0) -> str:
-        """Send only Heartbeat 0x49 + Passive Command 0x42 immediately."""
+    async def write_work_mode(self, mode_code: int, label: str) -> tuple[bool, str]:
+        """Write inverter work mode to 0x1200 (0=Auto, 1=TOU, 2=Timing, 3=Passive/Standby)."""
+        now = datetime.now().strftime("%H:%M:%S")
         async with self._lock:
             try:
                 reader, writer = await asyncio.wait_for(
@@ -331,11 +379,10 @@ class SofarModbusClient:
                     timeout=self.timeout,
                 )
             except Exception as err:
-                now = datetime.now().strftime("%H:%M:%S")
-                return f"ERR connessione: {err} ({now})"
-
+                return False, f"ERR connessione: {err} ({now})"
             try:
-                return await self._send_passive_sequence(reader, writer, action_type, watts)
+                ok, msg = await self._write_multiple_registers(reader, writer, 0x1200, [mode_code])
+                return ok, f"{msg} -> {label} ({now})"
             finally:
                 writer.close()
                 try:
@@ -343,56 +390,91 @@ class SofarModbusClient:
                 except Exception:
                     pass
 
-    async def _send_passive_sequence(
+    async def write_timing_and_activate(
         self,
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
-        action_type: str,
-        watts: int,
-    ) -> str:
-        """Execute Sofar 0x49 heartbeat followed by 0x42 passive command."""
+        charge_start: time,
+        charge_end: time,
+        discharge_start: time,
+        discharge_end: time,
+        charge_w: int,
+        discharge_w: int,
+        label: str,
+    ) -> tuple[bool, str]:
+        """Write Timing registers 0x1201..0x1206 and activate Timing Mode (0x1200 = 2)."""
         now = datetime.now().strftime("%H:%M:%S")
-        watts = max(0, min(3000, int(watts)))
+        charge_w = max(0, min(3000, int(charge_w)))
+        discharge_w = max(0, min(3000, int(discharge_w)))
+        vals = [
+            encode_hhmm(charge_start),
+            encode_hhmm(charge_end),
+            encode_hhmm(discharge_start),
+            encode_hhmm(discharge_end),
+            charge_w,
+            discharge_w,
+        ]
+        async with self._lock:
+            try:
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(self.host, self.port),
+                    timeout=self.timeout,
+                )
+            except Exception as err:
+                return False, f"ERR connessione: {err} ({now})"
+            try:
+                ok1, msg1 = await self._write_multiple_registers(reader, writer, 0x1201, vals)
+                if not ok1:
+                    return False, f"{msg1} ({now})"
+                await asyncio.sleep(self.spacing)
+                ok2, msg2 = await self._write_multiple_registers(reader, writer, 0x1200, [2])
+                return ok2, f"{msg2} -> {label} ({now})"
+            finally:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
 
-        cmd_map = {
-            "standby": (PASSIVE_CMD_STANDBY, PASSIVE_PARAM_STANDBY, "Standby"),
-            "auto": (PASSIVE_CMD_AUTO, PASSIVE_PARAM_AUTO, "Auto"),
-            "charge": (PASSIVE_CMD_CHARGE, watts, f"Carica {watts}W"),
-            "discharge": (PASSIVE_CMD_DISCHARGE, watts, f"Scarica {watts}W"),
-        }
-        if action_type not in cmd_map:
-            return f"ERR: Azione sconosciuta ({action_type}) ({now})"
-
-        cmd, param, label = cmd_map[action_type]
-
-        await asyncio.sleep(self.spacing)
-        # Send Heartbeat (0x49)
-        hb_pdu = bytes([self.slave_id, 0x49, 0x22, 0x01, 0x22, 0x02])
-        await self._transact(reader, writer, hb_pdu, 8)
-
-        # Send Passive Command (0x42) with up to 2 retries on collision
-        cmd_pdu = struct.pack(">BBHH", self.slave_id, 0x42, cmd, param)
-        last_resp = b""
-        for attempt in range(2):
-            await asyncio.sleep(self.spacing if attempt == 0 else 0.35)
-            resp = await self._transact(reader, writer, cmd_pdu, 8)
-            last_resp = resp
-            # Look for valid 0x42 response frame (slave, 0x42, status_hi, status_lo, crc_lo, crc_hi)
-            # Some firmware versions return 6 bytes (slave, 0x42, hi, lo, crc_l, crc_h)
-            # or 8 bytes (slave, 0x42, cmd_hi, cmd_lo, hi, lo, crc_l, crc_h)
-            marker = bytes([self.slave_id, 0x42])
-            idx = resp.find(marker)
-            if idx != -1:
-                sub = resp[idx:]
-                if len(sub) >= 6 and crc16_modbus(sub[:4]) == sub[4:6]:
-                    code = (sub[2] << 8) | sub[3]
-                    status = PASSIVE_ACK_CODES.get(code, f"Codice 0x{code:04X}")
-                    return f"{status} -> {label} ({now})"
-                if len(sub) >= 8 and crc16_modbus(sub[:6]) == sub[6:8]:
-                    code = (sub[4] << 8) | sub[5]
-                    status = PASSIVE_ACK_CODES.get(code, f"Codice 0x{code:04X}")
-                    return f"{status} -> {label} ({now})"
-
-        if not last_resp:
-            return f"Inviato -> {label} (nessun ACK) ({now})"
-        return f"Risposta {last_resp.hex()} -> {label} ({now})"
+    async def write_tou_and_activate(
+        self,
+        tou_start: time,
+        tou_end: time,
+        target_soc: int,
+        charge_w: int,
+        label: str,
+    ) -> tuple[bool, str]:
+        """Write TOU rule 0 at 0x1207..0x120F and activate Time-of-Use Mode (0x1200 = 1)."""
+        now = datetime.now().strftime("%H:%M:%S")
+        target_soc = max(10, min(100, int(target_soc)))
+        charge_w = max(0, min(3000, int(charge_w)))
+        vals = [
+            0,                       # 0x1207: Rule 0
+            encode_hhmm(tou_start),  # 0x1208: Charge start
+            encode_hhmm(tou_end),    # 0x1209: Charge end
+            target_soc,              # 0x120A: Target SOC %
+            charge_w,                # 0x120B: Charge power W
+            0x0101,                  # 0x120C: Start date 01/01
+            0x0C1F,                  # 0x120D: End date 12/31
+            0x007F,                  # 0x120E: Mon-Sun
+            1,                       # 0x120F: Enabled
+        ]
+        async with self._lock:
+            try:
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(self.host, self.port),
+                    timeout=self.timeout,
+                )
+            except Exception as err:
+                return False, f"ERR connessione: {err} ({now})"
+            try:
+                ok1, msg1 = await self._write_multiple_registers(reader, writer, 0x1207, vals)
+                if not ok1:
+                    return False, f"{msg1} ({now})"
+                await asyncio.sleep(self.spacing)
+                ok2, msg2 = await self._write_multiple_registers(reader, writer, 0x1200, [1])
+                return ok2, f"{msg2} -> {label} ({now})"
+            finally:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
