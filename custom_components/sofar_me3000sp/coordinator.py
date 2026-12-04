@@ -193,16 +193,15 @@ class SofarME3000SPCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
 
             self.effective_action = f"Carica Forzata ({max_w} W, limite {self.max_charge_soc}%)"
-            sig = ("timing_charge", max_w)
-            if force_write or hw_mode != 2 or self._last_written_sig != sig:
-                ok, ack = await self.client.write_timing_and_activate(
-                    charge_start=time(0, 0),
-                    charge_end=time(23, 59),
-                    discharge_start=time(0, 0),
-                    discharge_end=time(0, 0),
+            # Uses TOU Rule 0 (00:00-23:59) + 0x1200=1 (accepted by ZCS Azzurro CEI 0-21)
+            sig = ("force_charge_tou", max_w, self.max_charge_soc)
+            if force_write or hw_mode != 1 or self._last_written_sig != sig:
+                ok, ack = await self.client.write_tou_and_activate(
+                    tou_start=time(0, 0),
+                    tou_end=time(23, 59),
+                    target_soc=self.max_charge_soc,
                     charge_w=max_w,
-                    discharge_w=0,
-                    label=f"Carica Forzata {max_w}W",
+                    label=f"Carica Forzata {max_w}W (max {self.max_charge_soc}%)",
                 )
                 self.last_command_ack = ack
                 if ok:
@@ -220,17 +219,13 @@ class SofarME3000SPCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self._last_written_sig = sig
                 return
 
-            self.effective_action = f"Scarica Forzata ({max_w} W, min {self.min_discharge_soc}%)"
-            sig = ("timing_discharge", max_w)
-            if force_write or hw_mode != 2 or self._last_written_sig != sig:
-                ok, ack = await self.client.write_timing_and_activate(
-                    charge_start=time(0, 0),
-                    charge_end=time(0, 0),
-                    discharge_start=time(0, 0),
-                    discharge_end=time(23, 59),
-                    charge_w=0,
-                    discharge_w=max_w,
-                    label=f"Scarica Forzata {max_w}W",
+            self.effective_action = f"Scarica sui Carichi (min {self.min_discharge_soc}%)"
+            sig = ("discharge_auto", self.min_discharge_soc)
+            if force_write or hw_mode != 0 or self._last_written_sig != sig:
+                # On ZCS Azzurro Italia (CEI 0-21), Timing (0x1200=2) is blocked (0x03):
+                # Auto (0x1200=0) discharges the battery to cover house loads until min_discharge_soc.
+                ok, ack = await self.client.write_work_mode(
+                    0, f"Scarica Carichi/Auto (stop {self.min_discharge_soc}%)"
                 )
                 self.last_command_ack = ack
                 if ok:
@@ -282,15 +277,13 @@ class SofarME3000SPCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 stepped_w = int(max(0, min(max_w, (int(available_w) // 200) * 200)))
                 if stepped_w >= 200:
                     self.effective_action = f"Carica da Esubero Esterno ({stepped_w} W)"
-                    sig = ("timing_charge", stepped_w)
-                    if force_write or hw_mode != 2 or self._last_written_sig != sig:
-                        ok, ack = await self.client.write_timing_and_activate(
-                            charge_start=time(0, 0),
-                            charge_end=time(23, 59),
-                            discharge_start=time(0, 0),
-                            discharge_end=time(0, 0),
+                    sig = ("tou_surplus_charge", stepped_w, self.max_charge_soc)
+                    if force_write or hw_mode != 1 or self._last_written_sig != sig:
+                        ok, ack = await self.client.write_tou_and_activate(
+                            tou_start=time(0, 0),
+                            tou_end=time(23, 59),
+                            target_soc=self.max_charge_soc,
                             charge_w=stepped_w,
-                            discharge_w=0,
                             label=f"Carica Esubero {stepped_w}W",
                         )
                         self.last_command_ack = ack
