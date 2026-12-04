@@ -1,0 +1,846 @@
+/* Sofar ME3000SP / ZCS Azzurro 3000SP — Built-in Home Assistant Lovelace Card v1.2.0 */
+
+const CARD_VERSION = "1.2.0";
+
+const MODES = [
+  { id: "Auto", label: "Auto", icon: "mdi:autorenew", color: "#10b981" },
+  { id: "Standby", label: "Standby", icon: "mdi:pause-circle-outline", color: "#64748b" },
+  { id: "Carica Solo Esubero", label: "Solo Esubero", icon: "mdi:solar-power", color: "#f59e0b" },
+  { id: "Carica Forzata", label: "Carica", icon: "mdi:battery-charging", color: "#3b82f6" },
+  { id: "Scarica Forzata", label: "Scarica", icon: "mdi:battery-arrow-down", color: "#f97316" },
+  { id: "Time of Use", label: "Time of Use", icon: "mdi:clock-outline", color: "#8b5cf6" },
+  { id: "Solo Lettura", label: "Solo Lettura", icon: "mdi:eye-outline", color: "#475569" },
+];
+
+class SofarME3000SPCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._dragging = {};
+    this._showDetails = false;
+  }
+
+  static getStubConfig() {
+    return {
+      title: "Sofar ME3000SP",
+      prefix: "sofar_me3000sp",
+    };
+  }
+
+  static getConfigElement() {
+    return document.createElement("sofar-me3000sp-card-editor");
+  }
+
+  setConfig(config) {
+    this._config = {
+      title: config.title || "Sofar ME3000SP",
+      prefix: (config.prefix || "sofar_me3000sp").replace(/^sensor\.|_$/g, ""),
+      show_details: Boolean(config.show_details),
+    };
+    this._showDetails = this._config.show_details;
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this.shadowRoot.innerHTML) {
+      this._render();
+    } else {
+      this._updateValues();
+    }
+  }
+
+  getCardSize() {
+    return 7;
+  }
+
+  _eid(domain, suffix) {
+    return `${domain}.${this._config.prefix}_${suffix}`;
+  }
+
+  _st(domain, suffix, fallback = "—") {
+    if (!this._hass) return fallback;
+    const obj = this._hass.states[this._eid(domain, suffix)];
+    if (!obj || obj.state === "unknown" || obj.state === "unavailable") return fallback;
+    return obj.state;
+  }
+
+  _num(domain, suffix, fallback = 0) {
+    const v = parseFloat(this._st(domain, suffix, ""));
+    return Number.isFinite(v) ? v : fallback;
+  }
+
+  _call(domain, service, data) {
+    if (!this._hass) return;
+    this._hass.callService(domain, service, data);
+  }
+
+  _render() {
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host {
+          display: block;
+          --sf-bg: var(--ha-card-background, var(--card-background-color, #1c1f26));
+          --sf-surface: rgba(127, 140, 160, 0.10);
+          --sf-border: rgba(127, 140, 160, 0.20);
+          --sf-text: var(--primary-text-color, #f1f5f9);
+          --sf-sub: var(--secondary-text-color, #94a3b8);
+          --sf-accent: #38bdf8;
+        }
+        ha-card {
+          padding: 16px;
+          border-radius: var(--ha-card-border-radius, 16px);
+          color: var(--sf-text);
+          font-family: var(--paper-font-body1_-_font-family, Roboto, sans-serif);
+          overflow: hidden;
+        }
+        .header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          margin-bottom: 14px;
+        }
+        .title-wrap {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          min-width: 0;
+        }
+        .logo-badge {
+          width: 38px;
+          height: 38px;
+          border-radius: 11px;
+          background: linear-gradient(135deg, #0ea5e9, #10b981);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          color: #fff;
+          flex-shrink: 0;
+          box-shadow: 0 4px 12px rgba(14, 165, 233, 0.30);
+        }
+        .title-text {
+          font-size: 16px;
+          font-weight: 700;
+          line-height: 1.2;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .subtitle {
+          font-size: 11.5px;
+          color: var(--sf-sub);
+          margin-top: 2px;
+        }
+        .status-pill {
+          padding: 5px 11px;
+          border-radius: 999px;
+          font-size: 12px;
+          font-weight: 700;
+          white-space: nowrap;
+          border: 1px solid transparent;
+        }
+        .pill-charge { background: rgba(16, 185, 129, 0.18); color: #10b981; border-color: rgba(16, 185, 129, 0.35); }
+        .pill-discharge { background: rgba(249, 115, 22, 0.18); color: #f97316; border-color: rgba(249, 115, 22, 0.35); }
+        .pill-idle { background: rgba(100, 116, 139, 0.18); color: #94a3b8; border-color: rgba(100, 116, 139, 0.30); }
+        .pill-fault { background: rgba(239, 68, 68, 0.20); color: #ef4444; border-color: rgba(239, 68, 68, 0.40); }
+
+        /* Battery hero block */
+        .battery-hero {
+          background: var(--sf-surface);
+          border: 1px solid var(--sf-border);
+          border-radius: 14px;
+          padding: 14px;
+          margin-bottom: 14px;
+        }
+        .battery-top {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          margin-bottom: 8px;
+        }
+        .soc-big {
+          font-size: 32px;
+          font-weight: 800;
+          letter-spacing: -0.5px;
+          line-height: 1;
+        }
+        .soc-unit {
+          font-size: 16px;
+          font-weight: 600;
+          color: var(--sf-sub);
+          margin-left: 2px;
+        }
+        .batt-power {
+          font-size: 20px;
+          font-weight: 700;
+        }
+        .bar-track {
+          height: 10px;
+          width: 100%;
+          border-radius: 999px;
+          background: rgba(148, 163, 184, 0.22);
+          overflow: hidden;
+          margin-bottom: 12px;
+        }
+        .bar-fill {
+          height: 100%;
+          border-radius: 999px;
+          transition: width 0.5s ease, background 0.4s ease;
+          background: linear-gradient(90deg, #0ea5e9, #10b981);
+        }
+        .batt-metrics {
+          display: grid;
+          grid-template-columns: repeat(4, 1fr);
+          gap: 6px;
+          text-align: center;
+        }
+        .mini-stat {
+          background: rgba(127, 140, 160, 0.08);
+          border-radius: 9px;
+          padding: 6px 4px;
+        }
+        .mini-label {
+          font-size: 10.5px;
+          color: var(--sf-sub);
+          margin-bottom: 2px;
+        }
+        .mini-val {
+          font-size: 13px;
+          font-weight: 700;
+        }
+
+        /* CT Clamps row */
+        .section-title {
+          font-size: 11px;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.6px;
+          color: var(--sf-sub);
+          margin: 12px 0 8px 2px;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+        }
+        .ct-grid {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 8px;
+          margin-bottom: 14px;
+        }
+        .ct-tile {
+          background: var(--sf-surface);
+          border: 1px solid var(--sf-border);
+          border-radius: 12px;
+          padding: 9px 8px;
+          text-align: center;
+        }
+        .ct-tile ha-icon {
+          --mdc-icon-size: 18px;
+          margin-bottom: 2px;
+        }
+        .ct-val {
+          font-size: 15px;
+          font-weight: 800;
+          margin-top: 2px;
+        }
+        .ct-sub {
+          font-size: 10.5px;
+          color: var(--sf-sub);
+        }
+
+        /* Mode Buttons */
+        .modes-grid {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 7px;
+          margin-bottom: 8px;
+        }
+        .mode-btn {
+          appearance: none;
+          border: 1px solid var(--sf-border);
+          background: var(--sf-surface);
+          color: var(--sf-text);
+          border-radius: 11px;
+          padding: 9px 6px;
+          cursor: pointer;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 4px;
+          font-size: 11.5px;
+          font-weight: 600;
+          transition: transform 0.12s ease, background 0.2s ease, border-color 0.2s ease;
+        }
+        .mode-btn:active {
+          transform: scale(0.96);
+        }
+        .mode-btn ha-icon {
+          --mdc-icon-size: 20px;
+        }
+        .mode-btn.active {
+          color: #fff;
+          border-color: transparent;
+          box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+        }
+        .mode-row-extra {
+          display: flex;
+          gap: 7px;
+          margin-bottom: 12px;
+        }
+        .mode-btn.wide {
+          flex: 1;
+          flex-direction: row;
+          justify-content: center;
+          padding: 8px 10px;
+        }
+
+        /* Controls box */
+        .controls-box {
+          background: var(--sf-surface);
+          border: 1px solid var(--sf-border);
+          border-radius: 13px;
+          padding: 12px;
+          margin-bottom: 10px;
+        }
+        .slider-row {
+          margin-bottom: 10px;
+        }
+        .slider-row:last-child {
+          margin-bottom: 0;
+        }
+        .slider-head {
+          display: flex;
+          justify-content: space-between;
+          font-size: 12.5px;
+          font-weight: 600;
+          margin-bottom: 4px;
+        }
+        .slider-val {
+          color: var(--sf-accent);
+          font-weight: 700;
+        }
+        input[type="range"] {
+          width: 100%;
+          accent-color: #0ea5e9;
+          cursor: pointer;
+          margin: 2px 0;
+        }
+        .soc-sliders {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 12px;
+          margin-top: 8px;
+        }
+        .tou-row {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 10px;
+          margin-top: 10px;
+          padding-top: 10px;
+          border-top: 1px solid var(--sf-border);
+        }
+        .time-field {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          font-size: 11.5px;
+          color: var(--sf-sub);
+          font-weight: 600;
+        }
+        input[type="time"] {
+          background: rgba(127, 140, 160, 0.14);
+          border: 1px solid var(--sf-border);
+          border-radius: 8px;
+          color: var(--sf-text);
+          padding: 6px 8px;
+          font-size: 13px;
+          font-weight: 700;
+          font-family: inherit;
+        }
+
+        /* ACK bar */
+        .ack-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          background: rgba(14, 165, 233, 0.10);
+          border: 1px solid rgba(14, 165, 233, 0.25);
+          border-radius: 10px;
+          padding: 8px 10px;
+          font-size: 11.5px;
+          margin-bottom: 8px;
+        }
+        .ack-text {
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .ack-ok { color: #10b981; font-weight: 700; }
+        .ack-err { color: #ef4444; font-weight: 700; }
+        .send-btn {
+          appearance: none;
+          border: none;
+          background: #0ea5e9;
+          color: #fff;
+          border-radius: 8px;
+          padding: 5px 10px;
+          font-size: 11.5px;
+          font-weight: 700;
+          cursor: pointer;
+          flex-shrink: 0;
+        }
+        .send-btn:active { opacity: 0.8; }
+
+        /* Expandable diagnostics */
+        .details-toggle {
+          width: 100%;
+          appearance: none;
+          border: none;
+          background: transparent;
+          color: var(--sf-sub);
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+          padding: 4px 0 0;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 4px;
+        }
+        .details-panel {
+          margin-top: 10px;
+          padding-top: 10px;
+          border-top: 1px solid var(--sf-border);
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 6px 12px;
+          font-size: 12px;
+        }
+        .detail-item {
+          display: flex;
+          justify-content: space-between;
+          gap: 6px;
+        }
+        .detail-k { color: var(--sf-sub); }
+        .detail-v { font-weight: 700; text-align: right; }
+        .hidden { display: none !important; }
+      </style>
+
+      <ha-card>
+        <div class="header">
+          <div class="title-wrap">
+            <div class="logo-badge"><ha-icon icon="mdi:battery-charging-high"></ha-icon></div>
+            <div>
+              <div class="title-text" id="cardTitle"></div>
+              <div class="subtitle" id="hwSubtitle">Caricamento...</div>
+            </div>
+          </div>
+          <div class="status-pill pill-idle" id="statusPill">—</div>
+        </div>
+
+        <div class="battery-hero">
+          <div class="battery-top">
+            <div><span class="soc-big" id="socVal">--</span><span class="soc-unit">%</span></div>
+            <div class="batt-power" id="battPowerVal">-- W</div>
+          </div>
+          <div class="bar-track"><div class="bar-fill" id="socBar" style="width:0%"></div></div>
+          <div class="batt-metrics">
+            <div class="mini-stat"><div class="mini-label">Voltaggio</div><div class="mini-val" id="battVolt">-- V</div></div>
+            <div class="mini-stat"><div class="mini-label">Corrente</div><div class="mini-val" id="battCurr">-- A</div></div>
+            <div class="mini-stat"><div class="mini-label">Temp. Batt</div><div class="mini-val" id="battTemp">-- °C</div></div>
+            <div class="mini-stat"><div class="mini-label">Cicli</div><div class="mini-val" id="battCycles">--</div></div>
+          </div>
+        </div>
+
+        <div class="section-title">
+          <span>Pinze CT &amp; Flussi Rete</span>
+          <span id="gridAcInfo">-- V • -- Hz</span>
+        </div>
+        <div class="ct-grid">
+          <div class="ct-tile">
+            <ha-icon icon="mdi:transmission-tower" id="ct1Icon"></ha-icon>
+            <div class="ct-sub">CT1 Rete</div>
+            <div class="ct-val" id="ct1Val">-- W</div>
+          </div>
+          <div class="ct-tile">
+            <ha-icon icon="mdi:solar-power" style="color:#f59e0b"></ha-icon>
+            <div class="ct-sub">CT2 FV</div>
+            <div class="ct-val" id="ct2Val">-- W</div>
+          </div>
+          <div class="ct-tile">
+            <ha-icon icon="mdi:home-lightning-bolt" style="color:#38bdf8"></ha-icon>
+            <div class="ct-sub">Carichi Casa</div>
+            <div class="ct-val" id="loadVal">-- W</div>
+          </div>
+        </div>
+
+        <div class="section-title">
+          <span>Modalità Operativa</span>
+          <span id="actionHint"></span>
+        </div>
+        <div class="modes-grid" id="modesMain"></div>
+        <div class="mode-row-extra" id="modesExtra"></div>
+
+        <div class="controls-box">
+          <div class="slider-row">
+            <div class="slider-head">
+              <span>Potenza Target Carica / Scarica</span>
+              <span class="slider-val" id="pwrSliderLabel">-- W</span>
+            </div>
+            <input type="range" id="pwrSlider" min="100" max="3000" step="100" value="1000" />
+          </div>
+
+          <div class="soc-sliders">
+            <div class="slider-row">
+              <div class="slider-head">
+                <span>Max Carica</span>
+                <span class="slider-val" id="maxSocLabel">--%</span>
+              </div>
+              <input type="range" id="maxSocSlider" min="20" max="100" step="5" value="100" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head">
+                <span>Min Scarica</span>
+                <span class="slider-val" id="minSocLabel">--%</span>
+              </div>
+              <input type="range" id="minSocSlider" min="10" max="90" step="5" value="20" />
+            </div>
+          </div>
+
+          <div class="tou-row">
+            <label class="time-field">
+              <span>TOU Inizio Carica</span>
+              <input type="time" id="touStart" />
+            </label>
+            <label class="time-field">
+              <span>TOU Fine Carica</span>
+              <input type="time" id="touEnd" />
+            </label>
+          </div>
+        </div>
+
+        <div class="ack-bar">
+          <div class="ack-text" id="ackText">In attesa...</div>
+          <button class="send-btn" id="sendNowBtn">Invia Ora</button>
+        </div>
+
+        <button class="details-toggle" id="detailsToggle">
+          <span id="detailsToggleLabel">Mostra Energie Oggi &amp; Diagnostica</span>
+          <ha-icon id="detailsChevron" icon="mdi:chevron-down"></ha-icon>
+        </button>
+
+        <div class="details-panel hidden" id="detailsPanel">
+          <div class="detail-item"><span class="detail-k">Prelevata oggi</span><span class="detail-v" id="dImport">--</span></div>
+          <div class="detail-item"><span class="detail-k">Immessa oggi</span><span class="detail-v" id="dExport">--</span></div>
+          <div class="detail-item"><span class="detail-k">Carichi oggi</span><span class="detail-v" id="dLoad">--</span></div>
+          <div class="detail-item"><span class="detail-k">FV oggi</span><span class="detail-v" id="dPv">--</span></div>
+          <div class="detail-item"><span class="detail-k">Carica batt. oggi</span><span class="detail-v" id="dBChg">--</span></div>
+          <div class="detail-item"><span class="detail-k">Scarica batt. oggi</span><span class="detail-v" id="dBDis">--</span></div>
+          <div class="detail-item"><span class="detail-k">Temp. Inverter</span><span class="detail-v" id="dTempIn">--</span></div>
+          <div class="detail-item"><span class="detail-k">Temp. Dissipatore</span><span class="detail-v" id="dTempHs">--</span></div>
+          <div class="detail-item"><span class="detail-k">TOU Hardware</span><span class="detail-v" id="dHwTou">--</span></div>
+          <div class="detail-item"><span class="detail-k">Allarmi</span><span class="detail-v" id="dFault">--</span></div>
+        </div>
+      </ha-card>
+    `;
+
+    // Render mode buttons
+    const mainWrap = this.shadowRoot.getElementById("modesMain");
+    const extraWrap = this.shadowRoot.getElementById("modesExtra");
+    MODES.forEach((m, idx) => {
+      const btn = document.createElement("button");
+      btn.className = idx < 6 ? "mode-btn" : "mode-btn wide";
+      btn.dataset.mode = m.id;
+      btn.dataset.color = m.color;
+      btn.innerHTML = `<ha-icon icon="${m.icon}"></ha-icon><span>${m.label}</span>`;
+      btn.addEventListener("click", () => {
+        this._call("select", "select_option", {
+          entity_id: this._eid("select", "modalita_operativa"),
+          option: m.id,
+        });
+      });
+      (idx < 6 ? mainWrap : extraWrap).appendChild(btn);
+    });
+
+    // Wire sliders
+    this._wireSlider("pwrSlider", "pwrSliderLabel", "W", "potenza_target_carica_scarica");
+    this._wireSlider("maxSocSlider", "maxSocLabel", "%", "limite_massimo_soc_carica");
+    this._wireSlider("minSocSlider", "minSocLabel", "%", "limite_minimo_soc_scarica");
+
+    // Wire TOU time inputs
+    this._wireTime("touStart", "tou_inizio_carica");
+    this._wireTime("touEnd", "tou_fine_carica");
+
+    // Send now button
+    this.shadowRoot.getElementById("sendNowBtn").addEventListener("click", () => {
+      this._call("button", "press", {
+        entity_id: this._eid("button", "invia_comando_ora"),
+      });
+    });
+
+    // Details toggle
+    this.shadowRoot.getElementById("detailsToggle").addEventListener("click", () => {
+      this._showDetails = !this._showDetails;
+      this._applyDetailsVisibility();
+    });
+    this._applyDetailsVisibility();
+    this._updateValues();
+  }
+
+  _wireSlider(inputId, labelId, unit, suffix) {
+    const el = this.shadowRoot.getElementById(inputId);
+    const lbl = this.shadowRoot.getElementById(labelId);
+    el.addEventListener("input", () => {
+      this._dragging[inputId] = true;
+      lbl.textContent = `${el.value} ${unit}`.trim();
+    });
+    el.addEventListener("change", () => {
+      this._dragging[inputId] = false;
+      this._call("number", "set_value", {
+        entity_id: this._eid("number", suffix),
+        value: Number(el.value),
+      });
+    });
+  }
+
+  _wireTime(inputId, suffix) {
+    const el = this.shadowRoot.getElementById(inputId);
+    el.addEventListener("change", () => {
+      if (!el.value) return;
+      const t = el.value.length === 5 ? `${el.value}:00` : el.value;
+      this._call("time", "set_value", {
+        entity_id: this._eid("time", suffix),
+        time: t,
+      });
+    });
+  }
+
+  _applyDetailsVisibility() {
+    const panel = this.shadowRoot.getElementById("detailsPanel");
+    const chevron = this.shadowRoot.getElementById("detailsChevron");
+    const label = this.shadowRoot.getElementById("detailsToggleLabel");
+    if (!panel) return;
+    panel.classList.toggle("hidden", !this._showDetails);
+    chevron.setAttribute("icon", this._showDetails ? "mdi:chevron-up" : "mdi:chevron-down");
+    label.textContent = this._showDetails
+      ? "Nascondi Energie & Diagnostica"
+      : "Mostra Energie Oggi & Diagnostica";
+  }
+
+  _updateValues() {
+    if (!this._hass || !this.shadowRoot.getElementById("cardTitle")) return;
+
+    const $ = (id) => this.shadowRoot.getElementById(id);
+    $("cardTitle").textContent = this._config.title;
+
+    const hwMode = this._st("sensor", "modalita_hardware_inverter", "—");
+    const runMode = this._st("sensor", "stato_hardware_inverter", "—");
+    $("hwSubtitle").textContent = `HW: ${hwMode} • ${runMode}`;
+
+    // Battery
+    const soc = this._num("sensor", "batteria_soc", 0);
+    const battW = this._num("sensor", "batteria_potenza", 0);
+    const activity = this._st("sensor", "stato_attuale", "In Attesa");
+
+    $("socVal").textContent = this._st("sensor", "batteria_soc", "--");
+    const bar = $("socBar");
+    bar.style.width = `${Math.max(0, Math.min(100, soc))}%`;
+    if (soc <= 20) {
+      bar.style.background = "linear-gradient(90deg, #ef4444, #f97316)";
+    } else if (battW > 20) {
+      bar.style.background = "linear-gradient(90deg, #0ea5e9, #10b981)";
+    } else if (battW < -20) {
+      bar.style.background = "linear-gradient(90deg, #f59e0b, #f97316)";
+    } else {
+      bar.style.background = "linear-gradient(90deg, #38bdf8, #22c55e)";
+    }
+
+    const pEl = $("battPowerVal");
+    pEl.textContent = `${battW > 0 ? "+" : ""}${Math.round(battW)} W`;
+    pEl.style.color = battW > 20 ? "#10b981" : battW < -20 ? "#f97316" : "var(--sf-sub)";
+
+    const pill = $("statusPill");
+    pill.textContent = activity;
+    pill.className = "status-pill " + (
+      activity.includes("Guasto")
+        ? "pill-fault"
+        : battW > 20
+        ? "pill-charge"
+        : battW < -20
+        ? "pill-discharge"
+        : "pill-idle"
+    );
+
+    $("battVolt").textContent = `${this._st("sensor", "batteria_voltaggio", "--")} V`;
+    $("battCurr").textContent = `${this._st("sensor", "batteria_corrente", "--")} A`;
+    $("battTemp").textContent = `${this._st("sensor", "batteria_temperatura", "--")} °C`;
+    $("battCycles").textContent = this._st("sensor", "batteria_cicli", "--");
+
+    // CT clamps & grid
+    const ct1 = this._num("sensor", "ct1_rete_potenza_netta", 0);
+    const ct1El = $("ct1Val");
+    ct1El.textContent = `${ct1 > 0 ? "+" : ""}${Math.round(ct1)} W`;
+    ct1El.style.color = ct1 > 20 ? "#10b981" : ct1 < -20 ? "#ef4444" : "var(--sf-text)";
+    $("ct1Icon").style.color = ct1 > 20 ? "#10b981" : ct1 < -20 ? "#ef4444" : "#94a3b8";
+
+    $("ct2Val").textContent = `${Math.round(this._num("sensor", "ct2_fotovoltaico_potenza", 0))} W`;
+    $("loadVal").textContent = `${Math.round(this._num("sensor", "carichi_casa_potenza", 0))} W`;
+    $("gridAcInfo").textContent = `${this._st("sensor", "tensione_rete", "--")} V • ${this._st("sensor", "frequenza_rete", "--")} Hz`;
+
+    // Active mode highlight
+    const currentMode = this._st("select", "modalita_operativa", "");
+    $("actionHint").textContent = this._st("sensor", "azione_attiva", "");
+    this.shadowRoot.querySelectorAll(".mode-btn").forEach((btn) => {
+      const isActive = btn.dataset.mode === currentMode;
+      btn.classList.toggle("active", isActive);
+      btn.style.background = isActive ? btn.dataset.color : "";
+    });
+
+    // Sliders (skip while user is dragging)
+    if (!this._dragging.pwrSlider) {
+      const pwr = this._num("number", "potenza_target_carica_scarica", 1000);
+      $("pwrSlider").value = pwr;
+      $("pwrSliderLabel").textContent = `${Math.round(pwr)} W`;
+    }
+    if (!this._dragging.maxSocSlider) {
+      const mx = this._num("number", "limite_massimo_soc_carica", 100);
+      $("maxSocSlider").value = mx;
+      $("maxSocLabel").textContent = `${Math.round(mx)}%`;
+    }
+    if (!this._dragging.minSocSlider) {
+      const mn = this._num("number", "limite_minimo_soc_scarica", 20);
+      $("minSocSlider").value = mn;
+      $("minSocLabel").textContent = `${Math.round(mn)}%`;
+    }
+
+    // TOU times
+    const tStart = this._st("time", "tou_inizio_carica", "");
+    const tEnd = this._st("time", "tou_fine_carica", "");
+    if (tStart && $("touStart") !== this.shadowRoot.activeElement) {
+      $("touStart").value = tStart.slice(0, 5);
+    }
+    if (tEnd && $("touEnd") !== this.shadowRoot.activeElement) {
+      $("touEnd").value = tEnd.slice(0, 5);
+    }
+
+    // ACK bar
+    const ack = this._st("sensor", "conferma_inverter_ack", "In attesa...");
+    const ackEl = $("ackText");
+    ackEl.textContent = ack;
+    ackEl.className = "ack-text " + (ack.startsWith("OK") ? "ack-ok" : ack.startsWith("ERR") || ack.startsWith("Eccezione") ? "ack-err" : "");
+
+    // Diagnostics details
+    $("dImport").textContent = `${this._st("sensor", "energia_prelevata_oggi", "--")} kWh`;
+    $("dExport").textContent = `${this._st("sensor", "energia_immessa_oggi", "--")} kWh`;
+    $("dLoad").textContent = `${this._st("sensor", "energia_carichi_oggi", "--")} kWh`;
+    $("dPv").textContent = `${this._st("sensor", "energia_fv_oggi", "--")} kWh`;
+    $("dBChg").textContent = `${this._st("sensor", "energia_carica_batteria_oggi", "--")} kWh`;
+    $("dBDis").textContent = `${this._st("sensor", "energia_scarica_batteria_oggi", "--")} kWh`;
+    $("dTempIn").textContent = `${this._st("sensor", "inverter_temperatura_interna", "--")} °C`;
+    $("dTempHs").textContent = `${this._st("sensor", "inverter_temperatura_dissipatore", "--")} °C`;
+    $("dHwTou").textContent = this._st("sensor", "fascia_time_of_use_hardware", "--");
+    $("dFault").textContent = this._st("sensor", "stato_allarmi", "--");
+  }
+}
+
+/* Visual UI Editor for Home Assistant Dashboard Picker */
+class SofarME3000SPCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+  }
+
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+  }
+
+  _emit() {
+    this.dispatchEvent(
+      new CustomEvent("config-changed", {
+        detail: { config: this._config },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  _render() {
+    this.shadowRoot.innerHTML = `
+      <style>
+        .editor { display: flex; flex-direction: column; gap: 12px; padding: 8px 0; }
+        label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }
+        input[type="text"] {
+          padding: 8px 10px;
+          border-radius: 8px;
+          border: 1px solid var(--divider-color, #444);
+          background: var(--card-background-color, #1e293b);
+          color: var(--primary-text-color, #fff);
+          font-size: 14px;
+        }
+        .chk { flex-direction: row; align-items: center; gap: 8px; cursor: pointer; }
+      </style>
+      <div class="editor">
+        <label>
+          <span>Titolo scheda</span>
+          <input type="text" id="title" value="${this._config.title || "Sofar ME3000SP"}" />
+        </label>
+        <label>
+          <span>Prefisso entità (lascia sofar_me3000sp)</span>
+          <input type="text" id="prefix" value="${this._config.prefix || "sofar_me3000sp"}" />
+        </label>
+        <label class="chk">
+          <input type="checkbox" id="show_details" ${this._config.show_details ? "checked" : ""} />
+          <span>Mostra Energie &amp; Diagnostica sempre espansi</span>
+        </label>
+      </div>
+    `;
+
+    this.shadowRoot.getElementById("title").addEventListener("input", (e) => {
+      this._config = { ...this._config, title: e.target.value };
+      this._emit();
+    });
+    this.shadowRoot.getElementById("prefix").addEventListener("input", (e) => {
+      this._config = { ...this._config, prefix: e.target.value };
+      this._emit();
+    });
+    this.shadowRoot.getElementById("show_details").addEventListener("change", (e) => {
+      this._config = { ...this._config, show_details: e.target.checked };
+      this._emit();
+    });
+  }
+}
+
+if (!customElements.get("sofar-me3000sp-card")) {
+  customElements.define("sofar-me3000sp-card", SofarME3000SPCard);
+}
+if (!customElements.get("sofar-me3000sp-card-editor")) {
+  customElements.define("sofar-me3000sp-card-editor", SofarME3000SPCardEditor);
+}
+
+window.customCards = window.customCards || [];
+if (!window.customCards.some((c) => c.type === "sofar-me3000sp-card")) {
+  window.customCards.push({
+    type: "sofar-me3000sp-card",
+    name: "Sofar ME3000SP / ZCS 3000SP Control Card",
+    description:
+      "Scheda completa per monitorare batteria, pinze CT e controllare tutte le modalità del Sofar ME3000SP / ZCS Azzurro 3000SP.",
+    preview: true,
+  });
+}
+
+console.info(
+  `%c SOFAR-ME3000SP-CARD %c v${CARD_VERSION} `,
+  "color: #fff; background: #0ea5e9; font-weight: 700; border-radius: 4px 0 0 4px;",
+  "color: #0ea5e9; background: #0f172a; font-weight: 700; border-radius: 0 4px 4px 0;"
+);

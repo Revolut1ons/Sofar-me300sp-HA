@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Custom-41BDF5?style=for-the-badge&logo=homeassistantcommunitystore&logoColor=white" alt="HACS Custom"></a>
   <img src="https://img.shields.io/badge/Home%20Assistant-2024.6%2B-18BCF2?style=for-the-badge&logo=homeassistant&logoColor=white" alt="Home Assistant">
-  <img src="https://img.shields.io/badge/Versione-1.1.1-10B981?style=for-the-badge" alt="Versione 1.1.1">
+  <img src="https://img.shields.io/badge/Versione-1.2.0-10B981?style=for-the-badge" alt="Versione 1.2.0">
   <img src="https://img.shields.io/badge/Protocollo-Modbus%20RTU%20over%20TCP-F59E0B?style=for-the-badge" alt="Modbus RTU over TCP">
   <img src="https://img.shields.io/badge/Dipendenze-Zero%20(100%25%20Locale)-6366F1?style=for-the-badge" alt="Zero Dipendenze">
 </p>
@@ -115,15 +115,30 @@ Questa integrazione HACS risolve il problema alla radice: comunica **direttament
 
 ---
 
-## 📱 Plancia / Dashboard Pronta all'Uso
+## 📱 Scheda Plancia Integrata (Zero YAML!)
 
-Nel repository trovi il file pronto **[`dashboard_card.yaml`](dashboard_card.yaml)** con:
-* 🔋 Card batteria compatta (compatibile anche con `custom:energy-overview-card`)
-* 🎛️ Selettore modalità, slider Potenza Target, limiti SOC Max/Min e orari Time-of-Use
-* 🔘 Pulsanti rapidi (`Auto`, `Standby`, `Solo Esubero`, `Carica`, `Scarica`, `Time of Use`)
-* 🧲 Riepilogo in tempo reale delle pinze **CT1 Rete**, **CT2 FV**, **Carichi Casa** e **Batteria**
+Questa integrazione include già una **Card Lovelace nativa** che si registra automaticamente al riavvio di Home Assistant — **non serve installare card extra da HACS né incollare YAML!**
 
-Ti basta aprire [`dashboard_card.yaml`](dashboard_card.yaml), copiare tutto e incollarlo in una nuova scheda **Manuale** della tua plancia Home Assistant!
+### Come aggiungerla in 2 clic:
+1. Apri la tua Plancia → **Modifica plancia** → **+ Aggiungi scheda**.
+2. Cerca **`Sofar ME3000SP / ZCS 3000SP Control Card`** e cliccala *(ha anche l'editor visuale per cambiare titolo o espandere subito la diagnostica!)*.
+3. Clicca **Salva**!
+
+Oppure, se preferisci aggiungerla via YAML manuale, bastano 3 righe:
+```yaml
+type: custom:sofar-me3000sp-card
+title: Sofar ME3000SP
+prefix: sofar_me3000sp
+```
+
+### Cosa include la Card Integrata:
+* 🔋 **Barra batteria animata** con SOC %, Potenza in tempo reale (verde in carica, arancione in scarica), Voltaggio, Corrente, Temperatura e Cicli.
+* 🧲 **Riquadri CT1 Rete, CT2 Fotovoltaico, Carichi Casa** + Tensione/Frequenza AC.
+* 🎛️ **7 pulsanti rapidi colorati** per cambiare modalità al volo (`Auto`, `Standby`, `Solo Esubero`, `Carica`, `Scarica`, `Time of Use`, `Solo Lettura`).
+* 🎚️ **Slider interattivi** per Potenza Target (`100–3000 W`), Limite Max Carica (`%`), Limite Min Scarica (`%`) e selettori **orari Time of Use**.
+* ✅ **Barra di conferma ACK in tempo reale** + tasto **Invia Ora** + pannello espandibile con tutte le **Energie di oggi** e le temperature inverter.
+
+*(In alternativa, resta comunque disponibile anche il file classico [`dashboard_card.yaml`](dashboard_card.yaml) con sole card standard di Home Assistant).*
 
 ---
 
