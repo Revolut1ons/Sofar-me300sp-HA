@@ -29,7 +29,7 @@ _LOGGER = logging.getLogger(__name__)
 
 STATIC_URL_BASE = "/sofar_me3000sp"
 CARD_FILENAME = "sofar-me3000sp-card.js"
-CARD_VERSION = "1.3.1"
+CARD_VERSION = "1.3.2"
 CARD_URL_BASE = f"{STATIC_URL_BASE}/{CARD_FILENAME}"
 CARD_URL_VERSIONED = f"{CARD_URL_BASE}?v={CARD_VERSION}"
 

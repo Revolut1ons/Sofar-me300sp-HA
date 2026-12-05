@@ -1,6 +1,6 @@
-/* Sofar ME3000SP / ZCS Azzurro 3000SP — Built-in Home Assistant Lovelace Card v1.3.1 */
+/* Sofar ME3000SP / ZCS Azzurro 3000SP — Built-in Home Assistant Lovelace Card v1.3.2 */
 
-const CARD_VERSION = "1.3.1";
+const CARD_VERSION = "1.3.2";
 
 const MODES = [
   { id: "Auto", label: "Auto", icon: "mdi:autorenew", color: "#10b981" },
@@ -16,17 +16,28 @@ class SofarME3000SPCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this._config = {};
+    this._config = { title: "Sofar ME3000SP", prefix: "sofar_me3000sp" };
+    this._detectedPrefix = null;
     this._hass = null;
     this._dragging = {};
     this._showDetails = false;
     this._showBattParams = false;
   }
 
+  connectedCallback() {
+    if (this._hass) {
+      if (!this.shadowRoot.innerHTML) {
+        this._render();
+      } else {
+        this._updateValues();
+      }
+    }
+  }
+
   static getStubConfig() {
     return {
       title: "Sofar ME3000SP",
-      prefix: "sofar_me3000sp",
+      prefix: "",
     };
   }
 
@@ -35,12 +46,14 @@ class SofarME3000SPCard extends HTMLElement {
   }
 
   setConfig(config) {
+    const rawPrefix = (config.prefix || "").trim().replace(/^sensor\.|_$/g, "");
     this._config = {
       title: config.title || "Sofar ME3000SP",
-      prefix: (config.prefix || "sofar_me3000sp").replace(/^sensor\.|_$/g, ""),
+      prefix: rawPrefix,
       show_details: Boolean(config.show_details),
       show_batt_params: Boolean(config.show_batt_params),
     };
+    this._detectedPrefix = null;
     this._showDetails = this._config.show_details;
     this._showBattParams = this._config.show_batt_params;
     this._render();
@@ -59,8 +72,94 @@ class SofarME3000SPCard extends HTMLElement {
     return 8;
   }
 
+  _resolvePrefix() {
+    const configured = this._config.prefix || "sofar_me3000sp";
+    if (!this._hass || !this._hass.states) return configured;
+
+    const states = this._hass.states;
+    // 1. If user explicitly set a prefix and it exists, use it directly
+    if (
+      this._config.prefix &&
+      (states[`sensor.${configured}_batteria_soc`] ||
+        states[`select.${configured}_modalita_operativa`] ||
+        states[`sensor.${configured}_conferma_inverter_ack`])
+    ) {
+      this._detectedPrefix = configured;
+      return configured;
+    }
+
+    // 2. If default prefix exists, use it
+    if (
+      states["sensor.sofar_me3000sp_batteria_soc"] ||
+      states["select.sofar_me3000sp_modalita_operativa"]
+    ) {
+      this._detectedPrefix = "sofar_me3000sp";
+      return "sofar_me3000sp";
+    }
+
+    // 3. Cached auto-detected prefix still valid?
+    if (
+      this._detectedPrefix &&
+      (states[`sensor.${this._detectedPrefix}_batteria_soc`] ||
+        states[`select.${this._detectedPrefix}_modalita_operativa`])
+    ) {
+      return this._detectedPrefix;
+    }
+
+    // 4. Auto-detect prefix from any matching entity in hass.states
+    const patterns = [
+      /^sensor\.(.+)_batteria_soc$/,
+      /^select\.(.+)_modalita_operativa$/,
+      /^sensor\.(.+)_conferma_inverter_ack$/,
+      /^sensor\.(.+)_ct1_rete_potenza_netta$/,
+      /^sensor\.(.+)_stato_attuale$/,
+    ];
+    const allIds = Object.keys(states);
+    for (const rx of patterns) {
+      for (const eid of allIds) {
+        const m = eid.match(rx);
+        if (m && m[1]) {
+          this._detectedPrefix = m[1];
+          return m[1];
+        }
+      }
+    }
+
+    // 5. Fallback via hass.entities registry (platform === 'sofar_me3000sp')
+    if (this._hass.entities) {
+      for (const [eid, meta] of Object.entries(this._hass.entities)) {
+        if (meta && meta.platform === "sofar_me3000sp") {
+          const m = eid.match(/^[a-z]+\.(.+)_(?:batteria_soc|modalita_operativa|stato_attuale|conferma_inverter_ack)$/);
+          if (m && m[1]) {
+            this._detectedPrefix = m[1];
+            return m[1];
+          }
+        }
+      }
+    }
+
+    return configured;
+  }
+
   _eid(domain, suffix) {
-    return `${domain}.${this._config.prefix}_${suffix}`;
+    const pfx = this._resolvePrefix();
+    const direct = `${domain}.${pfx}_${suffix}`;
+    if (this._hass && this._hass.states && this._hass.states[direct]) {
+      return direct;
+    }
+    // Fallback: match by suffix within same domain if entity registry renamed slightly
+    if (this._hass && this._hass.states) {
+      const end = `_${suffix}`;
+      for (const eid of Object.keys(this._hass.states)) {
+        if (eid.startsWith(`${domain}.`) && eid.endsWith(end)) {
+          const meta = this._hass.entities && this._hass.entities[eid];
+          if (!meta || meta.platform === "sofar_me3000sp" || eid.includes(pfx)) {
+            return eid;
+          }
+        }
+      }
+    }
+    return direct;
   }
 
   _firstExistingEid(domain, suffixes) {
@@ -726,9 +825,16 @@ class SofarME3000SPCard extends HTMLElement {
     const $ = (id) => this.shadowRoot.getElementById(id);
 
     $("cardTitle").textContent = this._config.title;
+    const activePfx = this._resolvePrefix();
+    const hasMainSensor = Boolean(
+      this._hass.states[this._eid("sensor", "batteria_soc")] ||
+      this._hass.states[this._eid("select", "modalita_operativa")]
+    );
     const hwMode = this._st("sensor", "modalita_hardware_inverter", "—");
     const runMode = this._st("sensor", "stato_hardware_inverter", "—");
-    $("hwSubtitle").textContent = `HW: ${hwMode} • ${runMode}`;
+    $("hwSubtitle").textContent = hasMainSensor
+      ? `HW: ${hwMode} • ${runMode}`
+      : `⚠️ Entità non trovate (prefisso: ${activePfx})`;
 
     const soc = this._num("sensor", "batteria_soc", 0);
     const battW = this._num("sensor", "batteria_potenza", 0);
@@ -910,8 +1016,8 @@ class SofarME3000SPCardEditor extends HTMLElement {
           <input type="text" id="title" value="${this._config.title || "Sofar ME3000SP"}" />
         </label>
         <label>
-          <span>Prefisso entità (lascia sofar_me3000sp)</span>
-          <input type="text" id="prefix" value="${this._config.prefix || "sofar_me3000sp"}" />
+          <span>Prefisso entità (lascia vuoto per rilevamento automatico)</span>
+          <input type="text" id="prefix" placeholder="auto" value="${this._config.prefix || ""}" />
         </label>
         <label class="chk">
           <input type="checkbox" id="show_batt_params" ${this._config.show_batt_params ? "checked" : ""} />
