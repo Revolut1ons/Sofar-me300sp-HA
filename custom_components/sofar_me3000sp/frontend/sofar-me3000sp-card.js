@@ -1,6 +1,6 @@
-/* Sofar ME3000SP / ZCS Azzurro 3000SP — Built-in Home Assistant Lovelace Card v1.3.0 */
+/* Sofar ME3000SP / ZCS Azzurro 3000SP — Built-in Home Assistant Lovelace Card v1.3.1 */
 
-const CARD_VERSION = "1.3.0";
+const CARD_VERSION = "1.3.1";
 
 const MODES = [
   { id: "Auto", label: "Auto", icon: "mdi:autorenew", color: "#10b981" },

@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Custom-41BDF5?style=for-the-badge&logo=homeassistantcommunitystore&logoColor=white" alt="HACS Custom"></a>
   <img src="https://img.shields.io/badge/Home%20Assistant-2024.6%2B-18BCF2?style=for-the-badge&logo=homeassistant&logoColor=white" alt="Home Assistant">
-  <img src="https://img.shields.io/badge/Versione-1.3.0-10B981?style=for-the-badge" alt="Versione 1.3.0">
+  <img src="https://img.shields.io/badge/Versione-1.3.1-10B981?style=for-the-badge" alt="Versione 1.3.1">
   <img src="https://img.shields.io/badge/Protocollo-Modbus%20RTU%20over%20TCP-F59E0B?style=for-the-badge" alt="Modbus RTU over TCP">
   <img src="https://img.shields.io/badge/Dipendenze-Zero%20(100%25%20Locale)-6366F1?style=for-the-badge" alt="Zero Dipendenze">
 </p>
