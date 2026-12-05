@@ -116,4 +116,4 @@ class SofarControlNumber(
     async def async_set_native_value(self, value: float) -> None:
         setattr(self.coordinator, self.entity_description.attr_name, int(round(value)))
         self.async_write_ha_state()
-        await self.coordinator.async_apply_control_now()
+        self.coordinator.mark_pending_changes()

@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Custom-41BDF5?style=for-the-badge&logo=homeassistantcommunitystore&logoColor=white" alt="HACS Custom"></a>
   <img src="https://img.shields.io/badge/Home%20Assistant-2024.6%2B-18BCF2?style=for-the-badge&logo=homeassistant&logoColor=white" alt="Home Assistant">
-  <img src="https://img.shields.io/badge/Versione-1.2.0-10B981?style=for-the-badge" alt="Versione 1.2.0">
+  <img src="https://img.shields.io/badge/Versione-1.3.0-10B981?style=for-the-badge" alt="Versione 1.3.0">
   <img src="https://img.shields.io/badge/Protocollo-Modbus%20RTU%20over%20TCP-F59E0B?style=for-the-badge" alt="Modbus RTU over TCP">
   <img src="https://img.shields.io/badge/Dipendenze-Zero%20(100%25%20Locale)-6366F1?style=for-the-badge" alt="Zero Dipendenze">
 </p>
@@ -134,9 +134,11 @@ prefix: sofar_me3000sp
 ### Cosa include la Card Integrata:
 * 🔋 **Barra batteria animata** con SOC %, Potenza in tempo reale (verde in carica, arancione in scarica), Voltaggio, Corrente, Temperatura e Cicli.
 * 🧲 **Riquadri CT1 Rete, CT2 Fotovoltaico, Carichi Casa** + Tensione/Frequenza AC.
-* 🎛️ **7 pulsanti rapidi colorati** per cambiare modalità al volo (`Auto`, `Standby`, `Solo Esubero`, `Carica`, `Scarica`, `Time of Use`, `Solo Lettura`).
+* 🎛️ **7 pulsanti rapidi colorati** per selezionare la modalità (`Auto`, `Standby`, `Solo Esubero`, `Carica`, `Scarica`, `Time of Use`, `Solo Lettura`).
 * 🎚️ **Slider interattivi** per Potenza Target (`100–3000 W`), Limite Max Carica (`%`), Limite Min Scarica (`%`) e selettori **orari Time of Use**.
-* ✅ **Barra di conferma ACK in tempo reale** + tasto **Invia Ora** + pannello espandibile con tutte le **Energie di oggi** e le temperature inverter.
+* 📥💾 **Tasti dedicati `Leggi da Inverter` e `Scrivi su Inverter`**: modifichi con calma modalità, potenza e orari senza invii accidentali — il tasto **`Scrivi Modifiche!`** lampeggia in ambra finché non confermi la scrittura; **`Leggi da Inverter`** aggiorna in diretta tutte le impostazioni e tutti i **12 parametri batteria hardware** (`0x10B0–0x10BC`).
+* 🔋 **Pannello Parametri Batteria Hardware (`0x10B0–0x10BC`)**: Tipo Batteria, Capacità Ah, Tensioni Max/Min, Sovra/Sottotensione, Correnti Max, DOD On-Grid/EPS, V Empty e V Full *(sola lettura su firmware V290)*.
+* ✅ **Barra di conferma ACK in tempo reale** + badge `Sincronizzato / Da scrivere` + pannello espandibile con tutte le **Energie di oggi** e le temperature inverter.
 
 *(In alternativa, resta comunque disponibile anche il file classico [`dashboard_card.yaml`](dashboard_card.yaml) con sole card standard di Home Assistant).*
 

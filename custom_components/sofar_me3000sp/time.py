@@ -87,4 +87,4 @@ class SofarControlTime(
     async def async_set_value(self, value: time) -> None:
         setattr(self.coordinator, self.entity_description.attr_name, value)
         self.async_write_ha_state()
-        await self.coordinator.async_apply_control_now()
+        self.coordinator.mark_pending_changes()

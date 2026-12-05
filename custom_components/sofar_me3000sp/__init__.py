@@ -28,7 +28,7 @@ from .modbus_client import SofarModbusClient, SofarModbusError
 _LOGGER = logging.getLogger(__name__)
 
 CARD_URL_PATH = "/sofar_me3000sp/sofar-me3000sp-card.js"
-CARD_VERSION = "1.2.0"
+CARD_VERSION = "1.3.0"
 
 PLATFORMS: list[Platform] = [
     Platform.SENSOR,

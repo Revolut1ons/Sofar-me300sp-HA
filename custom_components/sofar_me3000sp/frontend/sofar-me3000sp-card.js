@@ -1,6 +1,6 @@
-/* Sofar ME3000SP / ZCS Azzurro 3000SP — Built-in Home Assistant Lovelace Card v1.2.0 */
+/* Sofar ME3000SP / ZCS Azzurro 3000SP — Built-in Home Assistant Lovelace Card v1.3.0 */
 
-const CARD_VERSION = "1.2.0";
+const CARD_VERSION = "1.3.0";
 
 const MODES = [
   { id: "Auto", label: "Auto", icon: "mdi:autorenew", color: "#10b981" },
@@ -20,6 +20,7 @@ class SofarME3000SPCard extends HTMLElement {
     this._hass = null;
     this._dragging = {};
     this._showDetails = false;
+    this._showBattParams = false;
   }
 
   static getStubConfig() {
@@ -38,8 +39,10 @@ class SofarME3000SPCard extends HTMLElement {
       title: config.title || "Sofar ME3000SP",
       prefix: (config.prefix || "sofar_me3000sp").replace(/^sensor\.|_$/g, ""),
       show_details: Boolean(config.show_details),
+      show_batt_params: Boolean(config.show_batt_params),
     };
     this._showDetails = this._config.show_details;
+    this._showBattParams = this._config.show_batt_params;
     this._render();
   }
 
@@ -53,11 +56,20 @@ class SofarME3000SPCard extends HTMLElement {
   }
 
   getCardSize() {
-    return 7;
+    return 8;
   }
 
   _eid(domain, suffix) {
     return `${domain}.${this._config.prefix}_${suffix}`;
+  }
+
+  _firstExistingEid(domain, suffixes) {
+    if (!this._hass) return this._eid(domain, suffixes[0]);
+    for (const s of suffixes) {
+      const id = this._eid(domain, s);
+      if (this._hass.states[id]) return id;
+    }
+    return this._eid(domain, suffixes[0]);
   }
 
   _st(domain, suffix, fallback = "—") {
@@ -147,7 +159,6 @@ class SofarME3000SPCard extends HTMLElement {
         .pill-idle { background: rgba(100, 116, 139, 0.18); color: #94a3b8; border-color: rgba(100, 116, 139, 0.30); }
         .pill-fault { background: rgba(239, 68, 68, 0.20); color: #ef4444; border-color: rgba(239, 68, 68, 0.40); }
 
-        /* Battery hero block */
         .battery-hero {
           background: var(--sf-surface);
           border: 1px solid var(--sf-border);
@@ -212,7 +223,6 @@ class SofarME3000SPCard extends HTMLElement {
           font-weight: 700;
         }
 
-        /* CT Clamps row */
         .section-title {
           font-size: 11px;
           font-weight: 700;
@@ -223,6 +233,7 @@ class SofarME3000SPCard extends HTMLElement {
           display: flex;
           align-items: center;
           justify-content: space-between;
+          gap: 8px;
         }
         .ct-grid {
           display: grid;
@@ -251,7 +262,6 @@ class SofarME3000SPCard extends HTMLElement {
           color: var(--sf-sub);
         }
 
-        /* Mode Buttons */
         .modes-grid {
           display: grid;
           grid-template-columns: repeat(3, 1fr);
@@ -274,12 +284,8 @@ class SofarME3000SPCard extends HTMLElement {
           font-weight: 600;
           transition: transform 0.12s ease, background 0.2s ease, border-color 0.2s ease;
         }
-        .mode-btn:active {
-          transform: scale(0.96);
-        }
-        .mode-btn ha-icon {
-          --mdc-icon-size: 20px;
-        }
+        .mode-btn:active { transform: scale(0.96); }
+        .mode-btn ha-icon { --mdc-icon-size: 20px; }
         .mode-btn.active {
           color: #fff;
           border-color: transparent;
@@ -297,7 +303,6 @@ class SofarME3000SPCard extends HTMLElement {
           padding: 8px 10px;
         }
 
-        /* Controls box */
         .controls-box {
           background: var(--sf-surface);
           border: 1px solid var(--sf-border);
@@ -305,12 +310,8 @@ class SofarME3000SPCard extends HTMLElement {
           padding: 12px;
           margin-bottom: 10px;
         }
-        .slider-row {
-          margin-bottom: 10px;
-        }
-        .slider-row:last-child {
-          margin-bottom: 0;
-        }
+        .slider-row { margin-bottom: 10px; }
+        .slider-row:last-child { margin-bottom: 0; }
         .slider-head {
           display: flex;
           justify-content: space-between;
@@ -318,10 +319,7 @@ class SofarME3000SPCard extends HTMLElement {
           font-weight: 600;
           margin-bottom: 4px;
         }
-        .slider-val {
-          color: var(--sf-accent);
-          font-weight: 700;
-        }
+        .slider-val { color: var(--sf-accent); font-weight: 700; }
         input[type="range"] {
           width: 100%;
           accent-color: #0ea5e9;
@@ -361,7 +359,49 @@ class SofarME3000SPCard extends HTMLElement {
           font-family: inherit;
         }
 
-        /* ACK bar */
+        /* Explicit Read / Write Action Row */
+        .rw-row {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 8px;
+          margin-bottom: 10px;
+        }
+        .rw-btn {
+          appearance: none;
+          border: 1px solid var(--sf-border);
+          border-radius: 11px;
+          padding: 10px 10px;
+          font-size: 12.5px;
+          font-weight: 700;
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          color: #fff;
+          transition: transform 0.12s ease, box-shadow 0.2s ease, background 0.2s ease;
+        }
+        .rw-btn:active { transform: scale(0.97); }
+        .rw-btn ha-icon { --mdc-icon-size: 18px; }
+        .btn-read {
+          background: linear-gradient(135deg, #334155, #475569);
+          border-color: rgba(148, 163, 184, 0.35);
+        }
+        .btn-write {
+          background: linear-gradient(135deg, #0284c7, #0ea5e9);
+          border-color: rgba(56, 189, 248, 0.45);
+        }
+        .btn-write.pending {
+          background: linear-gradient(135deg, #d97706, #f59e0b);
+          border-color: rgba(251, 191, 36, 0.7);
+          box-shadow: 0 0 14px rgba(245, 158, 11, 0.45);
+          animation: pulsePending 1.6s infinite;
+        }
+        @keyframes pulsePending {
+          0%, 100% { box-shadow: 0 0 8px rgba(245, 158, 11, 0.35); }
+          50% { box-shadow: 0 0 18px rgba(245, 158, 11, 0.75); }
+        }
+
         .ack-bar {
           display: flex;
           align-items: center;
@@ -381,41 +421,41 @@ class SofarME3000SPCard extends HTMLElement {
           white-space: nowrap;
         }
         .ack-ok { color: #10b981; font-weight: 700; }
+        .ack-warn { color: #f59e0b; font-weight: 700; }
         .ack-err { color: #ef4444; font-weight: 700; }
-        .send-btn {
-          appearance: none;
-          border: none;
-          background: #0ea5e9;
-          color: #fff;
-          border-radius: 8px;
-          padding: 5px 10px;
-          font-size: 11.5px;
+        .sync-badge {
+          font-size: 10.5px;
           font-weight: 700;
-          cursor: pointer;
+          padding: 2px 8px;
+          border-radius: 999px;
           flex-shrink: 0;
         }
-        .send-btn:active { opacity: 0.8; }
+        .sync-ok { background: rgba(16, 185, 129, 0.16); color: #10b981; }
+        .sync-pending { background: rgba(245, 158, 11, 0.22); color: #f59e0b; }
 
-        /* Expandable diagnostics */
-        .details-toggle {
+        .toggle-btn {
           width: 100%;
           appearance: none;
-          border: none;
-          background: transparent;
-          color: var(--sf-sub);
+          border: 1px solid var(--sf-border);
+          background: var(--sf-surface);
+          color: var(--sf-text);
+          border-radius: 10px;
           font-size: 12px;
           font-weight: 600;
           cursor: pointer;
-          padding: 4px 0 0;
+          padding: 8px 10px;
+          margin-top: 6px;
           display: flex;
           align-items: center;
-          justify-content: center;
-          gap: 4px;
+          justify-content: space-between;
         }
+        .toggle-btn ha-icon { --mdc-icon-size: 18px; color: var(--sf-sub); }
         .details-panel {
-          margin-top: 10px;
-          padding-top: 10px;
-          border-top: 1px solid var(--sf-border);
+          margin-top: 8px;
+          padding: 10px;
+          background: rgba(127, 140, 160, 0.06);
+          border: 1px solid var(--sf-border);
+          border-radius: 10px;
           display: grid;
           grid-template-columns: 1fr 1fr;
           gap: 6px 12px;
@@ -428,6 +468,13 @@ class SofarME3000SPCard extends HTMLElement {
         }
         .detail-k { color: var(--sf-sub); }
         .detail-v { font-weight: 700; text-align: right; }
+        .ro-note {
+          grid-column: 1 / -1;
+          font-size: 11px;
+          color: var(--sf-sub);
+          padding-top: 6px;
+          border-top: 1px dashed var(--sf-border);
+        }
         .hidden { display: none !important; }
       </style>
 
@@ -524,16 +571,48 @@ class SofarME3000SPCard extends HTMLElement {
           </div>
         </div>
 
-        <div class="ack-bar">
-          <div class="ack-text" id="ackText">In attesa...</div>
-          <button class="send-btn" id="sendNowBtn">Invia Ora</button>
+        <div class="rw-row">
+          <button class="rw-btn btn-read" id="readBtn">
+            <ha-icon icon="mdi:download-network-outline"></ha-icon>
+            <span>Leggi da Inverter</span>
+          </button>
+          <button class="rw-btn btn-write" id="writeBtn">
+            <ha-icon icon="mdi:upload-network-outline"></ha-icon>
+            <span id="writeBtnLabel">Scrivi su Inverter</span>
+          </button>
         </div>
 
-        <button class="details-toggle" id="detailsToggle">
-          <span id="detailsToggleLabel">Mostra Energie Oggi &amp; Diagnostica</span>
+        <div class="ack-bar">
+          <div class="ack-text" id="ackText">Pronto...</div>
+          <span class="sync-badge sync-ok" id="syncBadge">Sincronizzato</span>
+        </div>
+
+        <!-- Hardware Battery Parameters (0x10B0-0x10BC) -->
+        <button class="toggle-btn" id="battParamsToggle">
+          <span>🔋 Parametri Batteria Hardware (0x10B0)</span>
+          <ha-icon id="battParamsChevron" icon="mdi:chevron-down"></ha-icon>
+        </button>
+        <div class="details-panel hidden" id="battParamsPanel">
+          <div class="detail-item"><span class="detail-k">Tipo Batteria</span><span class="detail-v" id="bpType">--</span></div>
+          <div class="detail-item"><span class="detail-k">Capacità</span><span class="detail-v" id="bpCap">--</span></div>
+          <div class="detail-item"><span class="detail-k">V Max Carica</span><span class="detail-v" id="bpMaxV">--</span></div>
+          <div class="detail-item"><span class="detail-k">A Max Carica</span><span class="detail-v" id="bpMaxA">--</span></div>
+          <div class="detail-item"><span class="detail-k">Sovratensione</span><span class="detail-v" id="bpOvV">--</span></div>
+          <div class="detail-item"><span class="detail-k">V Min Scarica</span><span class="detail-v" id="bpMinV">--</span></div>
+          <div class="detail-item"><span class="detail-k">A Max Scarica</span><span class="detail-v" id="bpMaxDA">--</span></div>
+          <div class="detail-item"><span class="detail-k">Sottotensione</span><span class="detail-v" id="bpUvV">--</span></div>
+          <div class="detail-item"><span class="detail-k">DOD On-Grid</span><span class="detail-v" id="bpDod">--</span></div>
+          <div class="detail-item"><span class="detail-k">DOD EPS</span><span class="detail-v" id="bpEpsDod">--</span></div>
+          <div class="detail-item"><span class="detail-k">V Empty</span><span class="detail-v" id="bpEmptyV">--</span></div>
+          <div class="detail-item"><span class="detail-k">V Full</span><span class="detail-v" id="bpFullV">--</span></div>
+          <div class="ro-note">ℹ️ Premi <b>Leggi da Inverter</b> per aggiornare questi 12 parametri in tempo reale. Sul firmware V290 i registri 0x10B0–0x10BC sono in sola lettura via Modbus (modificabili dal display dell'inverter).</div>
+        </div>
+
+        <!-- Daily Energy & Diagnostics -->
+        <button class="toggle-btn" id="detailsToggle">
+          <span>⚡ Energie Oggi &amp; Diagnostica Inverter</span>
           <ha-icon id="detailsChevron" icon="mdi:chevron-down"></ha-icon>
         </button>
-
         <div class="details-panel hidden" id="detailsPanel">
           <div class="detail-item"><span class="detail-k">Prelevata oggi</span><span class="detail-v" id="dImport">--</span></div>
           <div class="detail-item"><span class="detail-k">Immessa oggi</span><span class="detail-v" id="dExport">--</span></div>
@@ -549,7 +628,7 @@ class SofarME3000SPCard extends HTMLElement {
       </ha-card>
     `;
 
-    // Render mode buttons
+    // Render mode buttons (selects draft mode; user presses Scrivi su Inverter to commit)
     const mainWrap = this.shadowRoot.getElementById("modesMain");
     const extraWrap = this.shadowRoot.getElementById("modesExtra");
     MODES.forEach((m, idx) => {
@@ -567,28 +646,35 @@ class SofarME3000SPCard extends HTMLElement {
       (idx < 6 ? mainWrap : extraWrap).appendChild(btn);
     });
 
-    // Wire sliders
     this._wireSlider("pwrSlider", "pwrSliderLabel", "W", "potenza_target_carica_scarica");
     this._wireSlider("maxSocSlider", "maxSocLabel", "%", "limite_massimo_soc_carica");
     this._wireSlider("minSocSlider", "minSocLabel", "%", "limite_minimo_soc_scarica");
-
-    // Wire TOU time inputs
     this._wireTime("touStart", "tou_inizio_carica");
     this._wireTime("touEnd", "tou_fine_carica");
 
-    // Send now button
-    this.shadowRoot.getElementById("sendNowBtn").addEventListener("click", () => {
+    // Read & Write explicit buttons
+    this.shadowRoot.getElementById("readBtn").addEventListener("click", () => {
       this._call("button", "press", {
-        entity_id: this._eid("button", "invia_comando_ora"),
+        entity_id: this._eid("button", "leggi_da_inverter"),
       });
     });
+    this.shadowRoot.getElementById("writeBtn").addEventListener("click", () => {
+      const writeEid = this._firstExistingEid("button", [
+        "scrivi_su_inverter",
+        "invia_comando_ora",
+      ]);
+      this._call("button", "press", { entity_id: writeEid });
+    });
 
-    // Details toggle
+    this.shadowRoot.getElementById("battParamsToggle").addEventListener("click", () => {
+      this._showBattParams = !this._showBattParams;
+      this._applyPanelsVisibility();
+    });
     this.shadowRoot.getElementById("detailsToggle").addEventListener("click", () => {
       this._showDetails = !this._showDetails;
-      this._applyDetailsVisibility();
+      this._applyPanelsVisibility();
     });
-    this._applyDetailsVisibility();
+    this._applyPanelsVisibility();
     this._updateValues();
   }
 
@@ -620,29 +706,30 @@ class SofarME3000SPCard extends HTMLElement {
     });
   }
 
-  _applyDetailsVisibility() {
-    const panel = this.shadowRoot.getElementById("detailsPanel");
-    const chevron = this.shadowRoot.getElementById("detailsChevron");
-    const label = this.shadowRoot.getElementById("detailsToggleLabel");
-    if (!panel) return;
-    panel.classList.toggle("hidden", !this._showDetails);
-    chevron.setAttribute("icon", this._showDetails ? "mdi:chevron-up" : "mdi:chevron-down");
-    label.textContent = this._showDetails
-      ? "Nascondi Energie & Diagnostica"
-      : "Mostra Energie Oggi & Diagnostica";
+  _applyPanelsVisibility() {
+    const bp = this.shadowRoot.getElementById("battParamsPanel");
+    const bpChev = this.shadowRoot.getElementById("battParamsChevron");
+    if (bp) {
+      bp.classList.toggle("hidden", !this._showBattParams);
+      bpChev.setAttribute("icon", this._showBattParams ? "mdi:chevron-up" : "mdi:chevron-down");
+    }
+    const dp = this.shadowRoot.getElementById("detailsPanel");
+    const dpChev = this.shadowRoot.getElementById("detailsChevron");
+    if (dp) {
+      dp.classList.toggle("hidden", !this._showDetails);
+      dpChev.setAttribute("icon", this._showDetails ? "mdi:chevron-up" : "mdi:chevron-down");
+    }
   }
 
   _updateValues() {
     if (!this._hass || !this.shadowRoot.getElementById("cardTitle")) return;
-
     const $ = (id) => this.shadowRoot.getElementById(id);
-    $("cardTitle").textContent = this._config.title;
 
+    $("cardTitle").textContent = this._config.title;
     const hwMode = this._st("sensor", "modalita_hardware_inverter", "—");
     const runMode = this._st("sensor", "stato_hardware_inverter", "—");
     $("hwSubtitle").textContent = `HW: ${hwMode} • ${runMode}`;
 
-    // Battery
     const soc = this._num("sensor", "batteria_soc", 0);
     const battW = this._num("sensor", "batteria_potenza", 0);
     const activity = this._st("sensor", "stato_attuale", "In Attesa");
@@ -681,7 +768,6 @@ class SofarME3000SPCard extends HTMLElement {
     $("battTemp").textContent = `${this._st("sensor", "batteria_temperatura", "--")} °C`;
     $("battCycles").textContent = this._st("sensor", "batteria_cicli", "--");
 
-    // CT clamps & grid
     const ct1 = this._num("sensor", "ct1_rete_potenza_netta", 0);
     const ct1El = $("ct1Val");
     ct1El.textContent = `${ct1 > 0 ? "+" : ""}${Math.round(ct1)} W`;
@@ -692,7 +778,6 @@ class SofarME3000SPCard extends HTMLElement {
     $("loadVal").textContent = `${Math.round(this._num("sensor", "carichi_casa_potenza", 0))} W`;
     $("gridAcInfo").textContent = `${this._st("sensor", "tensione_rete", "--")} V • ${this._st("sensor", "frequenza_rete", "--")} Hz`;
 
-    // Active mode highlight
     const currentMode = this._st("select", "modalita_operativa", "");
     $("actionHint").textContent = this._st("sensor", "azione_attiva", "");
     this.shadowRoot.querySelectorAll(".mode-btn").forEach((btn) => {
@@ -701,7 +786,6 @@ class SofarME3000SPCard extends HTMLElement {
       btn.style.background = isActive ? btn.dataset.color : "";
     });
 
-    // Sliders (skip while user is dragging)
     if (!this._dragging.pwrSlider) {
       const pwr = this._num("number", "potenza_target_carica_scarica", 1000);
       $("pwrSlider").value = pwr;
@@ -718,7 +802,6 @@ class SofarME3000SPCard extends HTMLElement {
       $("minSocLabel").textContent = `${Math.round(mn)}%`;
     }
 
-    // TOU times
     const tStart = this._st("time", "tou_inizio_carica", "");
     const tEnd = this._st("time", "tou_fine_carica", "");
     if (tStart && $("touStart") !== this.shadowRoot.activeElement) {
@@ -728,13 +811,45 @@ class SofarME3000SPCard extends HTMLElement {
       $("touEnd").value = tEnd.slice(0, 5);
     }
 
-    // ACK bar
-    const ack = this._st("sensor", "conferma_inverter_ack", "In attesa...");
+    // Pending changes indicator on Write button + ACK bar
+    const pendingState = this._st("sensor", "stato_modifiche", "Sincronizzato");
+    const isPending = pendingState === "Da scrivere";
+    const writeBtn = $("writeBtn");
+    writeBtn.classList.toggle("pending", isPending);
+    $("writeBtnLabel").textContent = isPending ? "Scrivi Modifiche!" : "Scrivi su Inverter";
+
+    const syncBadge = $("syncBadge");
+    syncBadge.textContent = pendingState;
+    syncBadge.className = "sync-badge " + (isPending ? "sync-pending" : "sync-ok");
+
+    const ack = this._st("sensor", "conferma_inverter_ack", "Pronto...");
     const ackEl = $("ackText");
     ackEl.textContent = ack;
-    ackEl.className = "ack-text " + (ack.startsWith("OK") ? "ack-ok" : ack.startsWith("ERR") || ack.startsWith("Eccezione") ? "ack-err" : "");
+    ackEl.className = "ack-text " + (
+      ack.startsWith("OK") || ack.startsWith("Lettura OK")
+        ? "ack-ok"
+        : ack.startsWith("Modifiche")
+        ? "ack-warn"
+        : ack.startsWith("ERR") || ack.startsWith("Eccezione")
+        ? "ack-err"
+        : ""
+    );
 
-    // Diagnostics details
+    // Hardware Battery Params (0x10B0-0x10BC)
+    $("bpType").textContent = this._st("sensor", "batteria_tipo_configurato", "--");
+    $("bpCap").textContent = `${this._st("sensor", "batteria_capacita_configurata", "--")} Ah`;
+    $("bpMaxV").textContent = `${this._st("sensor", "batteria_tensione_max_carica", "--")} V`;
+    $("bpMaxA").textContent = `${this._st("sensor", "batteria_corrente_max_carica", "--")} A`;
+    $("bpOvV").textContent = `${this._st("sensor", "batteria_protezione_sovratensione", "--")} V`;
+    $("bpMinV").textContent = `${this._st("sensor", "batteria_tensione_min_scarica", "--")} V`;
+    $("bpMaxDA").textContent = `${this._st("sensor", "batteria_corrente_max_scarica", "--")} A`;
+    $("bpUvV").textContent = `${this._st("sensor", "batteria_protezione_sottotensione", "--")} V`;
+    $("bpDod").textContent = `${this._st("sensor", "batteria_dod_configurato", "--")}%`;
+    $("bpEpsDod").textContent = `${this._st("sensor", "batteria_dod_eps_configurato", "--")}%`;
+    $("bpEmptyV").textContent = `${this._st("sensor", "batteria_tensione_scarica_empty", "--")} V`;
+    $("bpFullV").textContent = `${this._st("sensor", "batteria_tensione_piena_full", "--")} V`;
+
+    // Daily Energy & Diagnostics
     $("dImport").textContent = `${this._st("sensor", "energia_prelevata_oggi", "--")} kWh`;
     $("dExport").textContent = `${this._st("sensor", "energia_immessa_oggi", "--")} kWh`;
     $("dLoad").textContent = `${this._st("sensor", "energia_carichi_oggi", "--")} kWh`;
@@ -748,7 +863,6 @@ class SofarME3000SPCard extends HTMLElement {
   }
 }
 
-/* Visual UI Editor for Home Assistant Dashboard Picker */
 class SofarME3000SPCardEditor extends HTMLElement {
   constructor() {
     super();
@@ -800,6 +914,10 @@ class SofarME3000SPCardEditor extends HTMLElement {
           <input type="text" id="prefix" value="${this._config.prefix || "sofar_me3000sp"}" />
         </label>
         <label class="chk">
+          <input type="checkbox" id="show_batt_params" ${this._config.show_batt_params ? "checked" : ""} />
+          <span>Mostra Parametri Batteria Hardware sempre espansi</span>
+        </label>
+        <label class="chk">
           <input type="checkbox" id="show_details" ${this._config.show_details ? "checked" : ""} />
           <span>Mostra Energie &amp; Diagnostica sempre espansi</span>
         </label>
@@ -812,6 +930,10 @@ class SofarME3000SPCardEditor extends HTMLElement {
     });
     this.shadowRoot.getElementById("prefix").addEventListener("input", (e) => {
       this._config = { ...this._config, prefix: e.target.value };
+      this._emit();
+    });
+    this.shadowRoot.getElementById("show_batt_params").addEventListener("change", (e) => {
+      this._config = { ...this._config, show_batt_params: e.target.checked };
       this._emit();
     });
     this.shadowRoot.getElementById("show_details").addEventListener("change", (e) => {
@@ -834,7 +956,7 @@ if (!window.customCards.some((c) => c.type === "sofar-me3000sp-card")) {
     type: "sofar-me3000sp-card",
     name: "Sofar ME3000SP / ZCS 3000SP Control Card",
     description:
-      "Scheda completa per monitorare batteria, pinze CT e controllare tutte le modalità del Sofar ME3000SP / ZCS Azzurro 3000SP.",
+      "Scheda completa con Leggi/Scrivi per monitorare batteria, parametri hardware, pinze CT e controllare tutte le modalità del Sofar ME3000SP.",
     preview: true,
   });
 }

@@ -55,4 +55,4 @@ class SofarModeSelect(
             return
         self.coordinator.mode = option
         self.async_write_ha_state()
-        await self.coordinator.async_apply_control_now()
+        self.coordinator.mark_pending_changes()

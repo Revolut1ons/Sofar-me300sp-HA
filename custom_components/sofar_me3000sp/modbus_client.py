@@ -244,16 +244,9 @@ class SofarModbusClient:
 
                 await asyncio.sleep(self.spacing)
 
-                bregs = await self._read_registers(reader, writer, 0x04, 0x10B0, 11)
-                if bregs and len(bregs) >= 11:
-                    info["battery_type"] = BATTERY_TYPES.get(bregs[0], f"0x{bregs[0]:04X}")
-                    info["battery_capacity_ah"] = bregs[1]
-                    info["battery_max_charge_v"] = round(bregs[3] * 0.1, 1)
-                    info["battery_max_charge_a"] = round(bregs[4] * 0.01, 2)
-                    info["battery_min_discharge_v"] = round(bregs[6] * 0.1, 1)
-                    info["battery_max_discharge_a"] = round(bregs[7] * 0.01, 2)
-                    info["battery_dod_pct"] = bregs[9]
-                    info["battery_eps_dod_pct"] = bregs[10]
+                bregs = await self._read_registers(reader, writer, 0x04, 0x10B0, 14)
+                if bregs and len(bregs) >= 13:
+                    info.update(self._parse_battery_params(bregs))
             finally:
                 writer.close()
                 try:
@@ -264,6 +257,48 @@ class SofarModbusClient:
             if not info.get("serial_number"):
                 raise SofarModbusError("Nessuna risposta valida dai registri 0x2000")
             return info
+
+    @staticmethod
+    def _parse_battery_params(bregs: tuple[int, ...]) -> dict[str, Any]:
+        """Parse 0x10B0..0x10BC battery configuration input registers."""
+        return {
+            "battery_type_code": bregs[0],
+            "battery_type": BATTERY_TYPES.get(bregs[0], f"0x{bregs[0]:04X}"),
+            "battery_capacity_ah": bregs[1],
+            "battery_max_charge_v": round(bregs[3] * 0.1, 1),
+            "battery_max_charge_a": round(bregs[4] * 0.01, 2),
+            "battery_overvoltage_v": round(bregs[5] * 0.1, 1),
+            "battery_min_discharge_v": round(bregs[6] * 0.1, 1),
+            "battery_max_discharge_a": round(bregs[7] * 0.01, 2),
+            "battery_undervoltage_v": round(bregs[8] * 0.1, 1),
+            "battery_dod_pct": bregs[9],
+            "battery_eps_dod_pct": bregs[10],
+            "battery_empty_v": round(bregs[11] * 0.01, 2),
+            "battery_full_v": round(bregs[12] * 0.01, 2),
+        }
+
+    async def read_battery_params(self) -> dict[str, Any]:
+        """Read all 12 hardware battery parameters from 0x10B0..0x10BD (Func 0x04)."""
+        async with self._lock:
+            try:
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(self.host, self.port),
+                    timeout=self.timeout,
+                )
+            except Exception as err:
+                raise SofarModbusError(f"Connessione fallita a {self.host}:{self.port}: {err}") from err
+
+            try:
+                bregs = await self._read_registers(reader, writer, 0x04, 0x10B0, 14)
+                if not bregs or len(bregs) < 13:
+                    raise SofarModbusError("Lettura parametri batteria 0x10B0 fallita")
+                return self._parse_battery_params(bregs)
+            finally:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
 
     async def poll_telemetry(self) -> dict[str, Any]:
         """Read all live telemetry, CT clamps, battery data, and 0x1200..0x120F settings."""
@@ -360,6 +395,10 @@ class SofarModbusClient:
                     data["hw_timing_charge_window"] = f"{decode_hhmm(r3[1])}-{decode_hhmm(r3[2])} ({r3[5]}W)"
                     data["hw_timing_discharge_window"] = f"{decode_hhmm(r3[3])}-{decode_hhmm(r3[4])} ({r3[6]}W)"
                     data["hw_tou_charge_window"] = f"{decode_hhmm(r3[8])}-{decode_hhmm(r3[9])} ({r3[11]}W, {r3[10]}%)"
+                    data["hw_tou_start_raw"] = r3[8]
+                    data["hw_tou_end_raw"] = r3[9]
+                    data["hw_tou_soc_pct"] = r3[10]
+                    data["hw_tou_power_w"] = r3[11]
             finally:
                 writer.close()
                 try:
